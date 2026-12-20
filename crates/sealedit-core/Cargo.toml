@@ -1,0 +1,17 @@
+[package]
+name = "sealedit-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+chacha20poly1305 = { workspace = true }
+argon2 = { workspace = true }
+hkdf = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true
