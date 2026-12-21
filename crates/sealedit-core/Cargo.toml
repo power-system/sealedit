@@ -16,5 +16,8 @@ zeroize.workspace = true
 rand.workspace = true
 thiserror.workspace = true
 
+[dev-dependencies]
+trybuild.workspace = true
+
 [lints]
 workspace = true
