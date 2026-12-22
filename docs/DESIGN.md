@@ -1,0 +1,83 @@
+# Sealedit — Rust Design Brief
+
+Entry brief for coding agents (OpenCode, Claude Code, and similar). Read this before editing anything in the repository. Normative format details live in `FORMAT.md`; security policy in `SECURITY.md`; contribution rules in `CONTRIBUTING.md`. Behavioral rules for agents live in root `AGENTS.md`, not here.
+
+All repository content — code, comments, docs, commit messages — is English only.
+
+## 1. What it is
+
+`sealedit` is a CLI for transparent file encryption and decryption with external editor integration. It does **not** implement an editor. It decrypts a file into a memfd-backed plaintext carrier, invokes an external editor process on that carrier, then re-encrypts. The editor process never sees key material.
+
+Unlock flow: read password → Argon2id → HKDF → unwrap a 32-byte root key from a keystore slot → walk the hierarchical key tree → decrypt content → hand the plaintext fd to the external editor → re-encrypt with a fresh nonce and incremented `generation`.
+
+## 2. Toolchain and manifest
+
+- Rust 1.100.1, `edition = "2024"`, `resolver = "3"`, `rust-version = "1.100"` (MSRV-aware resolution).
+- `[workspace] members = ["crates/*"]`. All versions and features are declared once in `[workspace.dependencies]`; every crate references them with `.workspace = true`.
+- Root `[package] sealedit` is the bin (`src/main.rs`). `[workspace.package]` holds version, edition, rust-version, repository, authors, license. `description`, `keywords`, `readme` stay in the root `[package]` only.
+- `license = "MIT OR Apache-2.0"`, `repository = "https://github.com/power-system/sealedit"`.
+
+Exact dependency versions in `[workspace.dependencies]` (authoritative source is root `Cargo.toml`):
+
+- Crypto: `chacha20poly1305` 0.11.0, `argon2` 0.6.0, `hkdf` 0.13.0, `sha2` 0.11.3, `zeroize` 1.9.2, `rand` 0.10.5, `thiserror` 2.0.21
+- Encoding (pre-declared): `base64` 0.22, `serde_json` 1
+- Dev (pre-declared): `criterion` 0.5 (`default-features = false`), `trybuild` 1
+
+## 3. Workspace layout (crate level only)
+
+```text
+Cargo.toml                      workspace root + root package `sealedit`
+src/main.rs                     CLI entry (bin)
+crates/sealedit-core/           format, crypto, keystore, types, errors, domain secret types
+crates/sealedit-platform/       mlock, file locking, optional securemem backend
+crates/sealedit-carrier/        memfd / platform plaintext carriers, editor handoff
+crates/sealedit-editor/         external editor spec, spawn rules, tmpdir handling
+crates/sealedit-cache/          key cache implementation (epoch-aware)
+crates/sealedit-agent/          protocol, server and client for the agent path
+FORMAT.md                       frozen v1 format specification (normative)
+SECURITY.md                     zeroize policy and erasure contract
+CONTRIBUTING.md                 security-sensitive code guidelines
+README.md
+docs/DESIGN.md                  this file
+docs/TASK_PLAN.md               task queue for coding agents
+```
+
+Dependency direction is one-way: `sealedit-core` defines traits; `sealedit-platform`, `sealedit-carrier`, `sealedit-cache` implement them; the CLI injects implementations at startup. `sealedit-core` never depends on a platform crate.
+
+## 4. Hard invariants
+
+- `sealedit-core` has **zero platform dependencies**: no `libc`, `rustix`, `windows-sys`, `keyring`, no `[target.'cfg(...)'.dependencies]`, no cfg-gated platform code. Verified with `cargo tree -p sealedit-core`.
+- `zeroize` 1.9.2 is the L0 protocol layer. It is **never reimplemented or replaced**; anti-optimization zeroing is delegated to it. Exactly one `zeroize` version may appear in the tree. `argon2`, `chacha20poly1305`, `hkdf`, `sha2` share its `Zeroize` / `ZeroizeOnDrop` traits.
+- `secrecy` is **not** a dependency. Domain secret types are implemented locally.
+- `secbits` is **not** a dependency; at most an optional feature backend inside `sealedit-platform`.
+- `unsafe` is confined to `sealedit-platform` and carrier platform implementations. The secret module is `#![forbid(unsafe_code)]`. Under edition 2024 `unsafe_op_in_unsafe_fn` is warn-by-default: use explicit `unsafe {}` blocks inside `unsafe fn`.
+- `rg 'Zeroizing|zeroize\(' crates/sealedit-core/src` must resolve to the secret module only. Erasure call-site coverage is checked against the A3/A4/A7/A8/A10 defect classes.
+- **Erasure contract**: `zeroize`-owned values are erased by `zeroize`; secbits-owned pages are erased by secbits' own `Drop`. The two paths never cross-call. Never call `.zeroize()` on a secbits NOACCESS page; under `mprotect` semantics that faults with SIGSEGV. The two zeroings are complementary: secbits erases its mmap pages, `zeroize` erases Rust heap/stack values and third-party crate internal state.
+- **v1 format is frozen (G1)**. Any change to a header or slot field, width, byte order or AAD formula requires a v2 migration, never an in-place edit. `FORMAT.md`, `tests/format_vectors.rs` and later `docs/vectors/*.json` must agree byte-for-byte; JSON vectors are produced by `docs/vectors/generate_vectors.rs`, never hand-written.
+- Gates: G1 format freeze, G2 security regression, G3 release, G4 external evidence. G4 does not block the v1 release; it only gates public claims backed by the external audit and published test vectors.
+- Excluded from v1, do not add: chunked/streaming content encryption, `unshare`/`seccomp` editor sandbox, key splitting against old slots, multi-device keystore sync, self-written zeroing primitives, platform dependencies in `sealedit-core`.
+
+## 5. Crypto and format essentials
+
+- Argon2id default profile: 64 MiB (`m_cost = 65_536` KiB), `t_cost = 3`, `p_cost = 4`.
+- `PK = Argon2id(password, salt, m_cost, t_cost, p_cost)`; `wrap_key = HKDF(PK, salt = slot.salt || slot_type, info = "sealedit-wrap-key-v1")`; `node_key = HKDF(parent_key, salt = seed, info = "sealedit-node-key-v1")`. HKDF-SHA256, 32-byte output. `wrap_key` is bound to one slot.
+- Content AEAD XChaCha20-Poly1305: 24-byte nonce, 16-byte tag. Nonces are random and never reused; the 192-bit nonce space gives roughly 2^64 messages per key at a 2^-32 collision probability.
+- Encrypted file header (73 B): `magic(7)` = `53 45 44 49 54 31 00` (ASCII `SEDIT1` + NUL) `|| version(1) || aead_id(1) || generation u64 BE(8) || parent_node_seed(16) || leaf_node_seed(16) || content_nonce(24)`. Body: `ciphertext || tag(16)`. `content_aad` is the 73-byte header itself.
+- Keystore header (17 B): `magic(7)` = `53 45 41 4c 4b 45 59` (ASCII `SEALKEY`) `|| version(1) || slot_count(1) || revision u64 BE(8)`.
+- Key slot (104 B): `slot_type(1) || salt(16) || m_cost(4) || t_cost(4) || p_cost(4) || nonce(24) || algo_id(1) || wrapped_len(2, BE, MUST be 48) || wrapped_root_key(48)` = 32-byte key plus 16-byte tag.
+- Slot AAD (65 B): `version || slot_index || slot_type || nonce || salt || m_cost || t_cost || p_cost || slot_count || algo_id || revision`. Binding these prevents parameter downgrade, slot reordering, algorithm substitution and stale-keystore replay.
+- Two disjoint id spaces: `aead_id` in the file header identifies the content AEAD; `algo_id` / `slot_algo_id` in a slot identifies the wrapping scheme. `0x01` = XChaCha20-Poly1305; `0x02` = reserved AES-256-GCM-SIV (12-byte nonce); `0x03` = **hybrid encapsulation slot (ML-KEM-768 + XChaCha20-Poly1305)**, never described as a "post-quantum AEAD". KEM identifiers belong in `slot_algo_id`, not the content `aead_id` space.
+- Invariant chain: `aead_id` change ⇒ `nonce_len`/`tag_len` change ⇒ AAD change ⇒ tag fails.
+- AEAD integrity does not stop whole-file rollback: `generation` is in header + AAD and an anti-rollback record is required at runtime. `revision` invalidates cached entries (epoch-aware cache).
+- `MAX_NODE_DEPTH = 32`, `MAX_PLAINTEXT_BYTES = 256 MiB` (`268_435_456`).
+
+## 6. Domain secret types (`sealedit-core`)
+
+- `SecretBytes32` (`Zeroizing<[u8; 32]>`): `PK`, `wrap_key`, `NodeKey`, `RootKey`. `RootKey = NodeKey` is a **type alias** of `SecretBytes32` (the root is the node at an empty path). No `Debug`, no `Clone`. S10.1 `mlock` hook attaches via `as_bytes()` with no platform dependency in core.
+- `SecretBuf` (`Zeroizing<Vec<u8>>`): `with_capacity(n)` allocates once; `append` returns `Err` rather than reallocating. `zeroize` 1.9.x erases the full `Vec` capacity including spare capacity, but cannot erase an older buffer left behind by a prior realloc.
+- `Password` (`Box<str>` + manual `Drop`): no `Clone` / `Display` / `Deref` / `AsRef` / `Serialize` / `Deserialize`; `new(String)` → `into_boxed_str()` with no intermediate copy; `with_password(|&str| ...)` scope access so the `&str` cannot escape the closure; redacted `Debug` output `Password([REDACTED])`; implements `Zeroize` / `Drop` / `ZeroizeOnDrop` with `zeroize()` via `self.0.as_mut().zeroize()`.
+- `NodeSeed([u8; 16])`: `PartialEq`, redacted `Debug`, `ZeroizeOnDrop`, erased through the secret module helper.
+
+## 7. Current state
+
+S0.1–S0.5 are implemented: workspace and crate skeleton; unified dependency and feature declaration with policy docs; `error.rs` and `types.rs`; frozen `FORMAT.md` plus `tests/format_vectors.rs` (tag `format-v1`); `secret.rs` with trybuild compile-fail cases. Format, crypto, keystore parsing, carrier, editor, cache, agent, CLI subcommands, benchmarks and release gates are the remaining implementation areas. This section is a snapshot, not a task list; tasks come only from the current user instruction via `docs/TASK_PLAN.md`.

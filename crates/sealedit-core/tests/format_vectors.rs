@@ -153,7 +153,7 @@ mod vectors {
 use vectors::*;
 
 /// The §7 hex strings of FORMAT.md are machine-checked, not hand-reviewed.
-const FORMAT_DOC: &str = include_str!("../../../FORMAT.md");
+const FORMAT_DOC: &str = include_str!("../../../docs/FORMAT.md");
 
 fn doc_hex(name: &str) -> Vec<u8> {
     let marker = format!("{name}: ");
