@@ -1,4 +1,4 @@
-use sealedit_core::password::Password;
+use sealedit_core::secret::password::Password;
 use sealedit_core::secret::{SecretBuf, SecretBytes32};
 
 #[test]

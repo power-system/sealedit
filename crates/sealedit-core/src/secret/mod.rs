@@ -1,5 +1,9 @@
 #![forbid(unsafe_code)]
 
+pub mod key;
+pub mod password;
+pub mod seed;
+
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 /// 32-byte derived key: `PK`, `wrap_key`, `RootKey` / `NodeKey`.
