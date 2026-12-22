@@ -28,7 +28,12 @@
     },
     {
       "action": "shell",
-      "resource": "git status *",
+      "resource": "git tag *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "git log *",
       "effect": "allow"
     },
     {

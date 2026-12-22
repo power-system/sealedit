@@ -1,6 +1,6 @@
 # Sealedit v1 Format Specification (Frozen)
 
-Status: **FROZEN** for v1. Gate G1. Every later step uses this layout as the single normative reference. Any change to a field, width, byte order, AAD formula or algorithm id requires a v2 migration, never an in-place edit.
+Status: **FROZEN** for v1. Gate G1. Every later step uses this layout as the single normative reference. The fixed header prefix, field order, byte order and AAD formulas are frozen; `nonce_len` and `tag_len` are derived from `aead_id` (§5.1), making `content_nonce` the only variable-width field. Any change to a fixed field, width, byte order or AAD formula requires a v2 migration, never an in-place edit; adding a §5.1 `aead_id` row with its `nonce_len`/`tag_len` is additive.
 
 ## 1. Conventions
 
@@ -13,36 +13,38 @@ Status: **FROZEN** for v1. Gate G1. Every later step uses this layout as the sin
 
 ## 2. Encrypted file
 
-### 2.1 Header (73 bytes)
+### 2.1 Header (`49 + nonce_len(aead_id)` bytes)
+
+The `aead_id` byte selects the content AEAD and therefore `nonce_len` and `tag_len` (section 5.1). Bytes 0..49 are a fixed-width prefix; `content_nonce` immediately follows and is the only variable-width field.
 
 | Offset | Size | Field | Encoding |
 | --- | --- | --- | --- |
 | 0 | 7 | `magic` | `53 45 44 49 54 31 00` (ASCII `SEDIT1` plus NUL) |
 | 7 | 1 | `version` | `0x01` |
-| 8 | 1 | `aead_id` | content AEAD id, see section 5 |
+| 8 | 1 | `aead_id` | content AEAD id, see section 5.1 |
 | 9 | 8 | `generation` | `u64 BE(8)`, monotonic per file |
 | 17 | 16 | `parent_node_seed` | raw bytes |
 | 33 | 16 | `leaf_node_seed` | raw bytes |
-| 49 | 24 | `content_nonce` | raw bytes, 24-byte XChaCha20 nonce |
+| 49 | `nonce_len` | `content_nonce` | raw bytes, `nonce_len(aead_id)` bytes |
 
-Total: `7 + 1 + 1 + 8 + 16 + 16 + 24 = 73`.
+Total: `7 + 1 + 1 + 8 + 16 + 16 + nonce_len = 49 + nonce_len(aead_id)`. For `aead_id = 0x01` (`nonce_len = 24`) the header is 73 bytes; for `aead_id = 0x02` (`nonce_len = 12`) it is 61 bytes. An unknown `aead_id` is a hard parse error (`UnsupportedAead`); its header length cannot be determined.
 
-### 2.2 Content AAD (73 bytes)
+### 2.2 Content AAD (`49 + nonce_len(aead_id)` bytes)
 
 ~~~text
 content_aad = magic || version || aead_id || generation
            || parent_node_seed || leaf_node_seed || content_nonce
 ~~~
 
-`content_aad` is the 73-byte header byte-for-byte. There is no separate length field; the AAD is exactly the header prefix that precedes `ciphertext`.
+`content_aad` is the header byte-for-byte, so its length is `49 + nonce_len(aead_id)` (73 bytes for `aead_id = 0x01`, 61 bytes for `aead_id = 0x02`). There is no separate length field; the AAD is exactly the header prefix that precedes `ciphertext`.
 
 ### 2.3 Body
 
 ~~~text
-ciphertext || tag(16)
+ciphertext || tag(tag_len(aead_id))
 ~~~
 
-The tag is 16 bytes for `aead_id = 0x01`. No padding, no length prefix and no trailer beyond the tag.
+The tag is `tag_len(aead_id)` bytes: 16 bytes for `aead_id = 0x01` and `0x02`. No padding, no length prefix and no trailer beyond the tag.
 
 ## 3. Keystore
 
@@ -67,7 +69,7 @@ Total: `7 + 1 + 1 + 8 = 17`. The NUL notation in early drafts was a display term
 | 21 | 4 | `t_cost` | `u32 BE(4)`, passes |
 | 25 | 4 | `p_cost` | `u32 BE(4)`, lanes |
 | 29 | 24 | `nonce` | raw bytes, 24-byte XChaCha20 nonce |
-| 53 | 1 | `algo_id` | slot wrapping id, see section 5 |
+| 53 | 1 | `algo_id` | slot wrapping id, see section 5.2 |
 | 54 | 2 | `wrapped_len` | `u16 BE(2)`, MUST be 48 in v1 |
 | 56 | 48 | `wrapped_root_key` | 32-byte key plus 16-byte tag |
 
@@ -121,6 +123,19 @@ There are **two disjoint id spaces**:
 - `aead_id` in the file header identifies the **content AEAD**.
 - `algo_id` in a slot (also called `slot_algo_id`) identifies the **slot wrapping scheme**.
 
+### 5.1 Content AEAD (`aead_id`)
+
+`aead_id` determines the content algorithm and its `nonce_len` and `tag_len`. These lengths determine the header width (`49 + nonce_len`, section 2.1), the content AAD width (section 2.2) and the body tag length (section 2.3).
+
+| `aead_id` | Content AEAD | `nonce_len` | `tag_len` |
+| --- | --- | --- | --- |
+| `0x01` | XChaCha20-Poly1305 | 24 | 16 |
+| `0x02` | AES-256-GCM-SIV | 12 | 16 |
+
+Any other `aead_id` is reserved and MUST be rejected as `UnsupportedAead`. The `0x03` hybrid encapsulation id belongs to the slot `algo_id` space only and MUST NOT appear as an `aead_id`.
+
+### 5.2 Slot wrapping (`algo_id`)
+
 | `algo_id` | Meaning |
 | --- | --- |
 | `0x01` | XChaCha20-Poly1305 (24-byte nonce, 16-byte tag), the v1 slot wrapping scheme |
@@ -132,15 +147,15 @@ There are **two disjoint id spaces**:
 ## 6. Invariants
 
 1. **AEAD change chain (normative comment):**
-   `aead_id` change => `nonce_len`/`tag_len` change => AAD change => tag fails. Because `content_aad` is the header itself and includes `aead_id`, no AEAD substitution can authenticate under the original tag. A different `nonce_len` or `tag_len` also changes the header width and thus the AAD.
+   `aead_id` change => `nonce_len`/`tag_len` change => header width and AAD change => tag fails. Because `content_aad` is the header itself and includes `aead_id`, no AEAD substitution can authenticate under the original tag. `nonce_len` and `tag_len` are looked up from the section 5.1 table for the header's `aead_id`, so a different algorithm's nonce/tag lengths also change the header width and thus the AAD.
 2. `generation` is present in both the header and `content_aad`; AEAD integrity alone does not prevent whole-file rollback, so an anti-rollback record is required at the runtime layer.
-3. `wrapped_len` MUST equal 48 for `aead_id = 0x01`. Any other value is a hard parse error, not a tolerant read.
+3. `wrapped_len` MUST equal 48 for slot `algo_id = 0x01`. Any other value is a hard parse error, not a tolerant read.
 4. `revision` is present in both the keystore header and `slot_aad`; cached entries are invalidated when it changes.
-5. Field widths above are frozen. Adding a field is a v2 format change.
+5. The fixed header prefix offsets and widths (0..49) and the slot field widths are frozen; `content_nonce` width is `nonce_len(aead_id)` from section 5.1 and is the only variable-width field. Adding or moving a fixed field is a v2 format change; adding a section 5.1 `aead_id` row with explicit `nonce_len` and `tag_len` is additive.
 
 ## 7. Fixed test vectors
 
-Each line below has the form `NAME: HEX`, where `HEX` is the exact byte sequence of the corresponding `vectors::*` constant in `crates/sealedit-core/tests/format_vectors.rs`. Concatenate the hex digits without separators; no whitespace is part of any vector. Two independent sets (A and B) exist for the header, keystore header, slot, content AAD and slot AAD.
+Each line below has the form `NAME: HEX`, where `HEX` is the exact byte sequence of the corresponding `vectors::*` constant in `crates/sealedit-core/tests/format_vectors.rs`. Concatenate the hex digits without separators; no whitespace is part of any vector. Two independent sets (A and B) exist for the header, keystore header, slot, content AAD and slot AAD. All fixed vectors use `aead_id = 0x01` (`nonce_len = 24`, `tag_len = 16`), so their headers and content AADs are 73 bytes.
 
 ~~~text
 HEADER_V1_A: 5345444954310001010000000000000001000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f3031323334353637

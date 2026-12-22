@@ -48,6 +48,12 @@ impl SecretBuf {
         Self(Zeroizing::new(Vec::with_capacity(capacity)))
     }
 
+    /// Adopt an existing byte buffer without copying; `zeroize` erases its
+    /// full capacity on drop.
+    pub(crate) fn from_vec(bytes: Vec<u8>) -> Self {
+        Self(Zeroizing::new(bytes))
+    }
+
     pub fn capacity(&self) -> usize {
         self.0.capacity()
     }

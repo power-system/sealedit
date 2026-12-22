@@ -150,6 +150,7 @@ mod vectors {
     ];
 }
 
+use sealedit_core::content::ContentAead;
 use vectors::*;
 
 /// The §7 hex strings of FORMAT.md are machine-checked, not hand-reviewed.
@@ -192,14 +193,18 @@ fn document_vectors_match_frozen_constants() {
 }
 
 #[test]
-fn header_layout_is_73_bytes() {
+fn header_length_and_nonce_width_follow_aead_id() {
     for header in [HEADER_V1_A, HEADER_V1_B] {
-        assert_eq!(header.len(), 73);
+        let aead = ContentAead::from_id(header[8]).expect("vector aead_id is supported");
+        assert_eq!(aead, ContentAead::XChaCha20Poly1305);
+        assert_eq!(header.len(), aead.header_len());
+        assert_eq!(header.len(), 49 + aead.nonce_len());
+        assert_eq!(aead.nonce_len(), 24);
+        assert_eq!(aead.tag_len(), 16);
         assert_eq!(&header[0..7], b"SEDIT1\0");
         assert_eq!(header[7], 0x01);
         assert_eq!(header[8], ALGO_XCHACHA20_POLY1305);
-        assert_eq!(&header[49..73], &header[49..73]); // nonce field width
-        assert_eq!(header[49..].len(), 24);
+        assert_eq!(header[49..].len(), aead.nonce_len());
     }
     assert_eq!(&HEADER_V1_A[9..17], &1u64.to_be_bytes());
     assert_eq!(&HEADER_V1_B[9..17], &0x0102030405060708u64.to_be_bytes());
@@ -207,6 +212,10 @@ fn header_layout_is_73_bytes() {
 
 #[test]
 fn content_aad_is_the_header_byte_for_byte() {
+    for aad in [CONTENT_AAD_V1_A, CONTENT_AAD_V1_B] {
+        let aead = ContentAead::from_id(aad[8]).expect("vector aead_id is supported");
+        assert_eq!(aad.len(), aead.header_len());
+    }
     assert_eq!(CONTENT_AAD_V1_A, HEADER_V1_A);
     assert_eq!(CONTENT_AAD_V1_B, HEADER_V1_B);
     assert_eq!(CONTENT_AAD_V1_A.len(), 73);
