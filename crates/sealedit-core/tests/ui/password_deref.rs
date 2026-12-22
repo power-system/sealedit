@@ -1,4 +1,4 @@
-use sealedit_core::secret::Password;
+use sealedit_core::password::Password;
 
 fn main() {
     let password = Password::new("x".into());

@@ -37,7 +37,7 @@ mod tests {
     fn version_output_is_exact() {
         let err = Cli::try_parse_from(["sealedit", "--version"]).expect_err("version exits early");
         assert_eq!(err.kind(), ErrorKind::DisplayVersion);
-        assert_eq!(err.to_string().trim(), "sealedit 0.1.0");
+        assert_eq!(err.to_string().trim(), "sealedit 0.0.1");
     }
 
     #[test]

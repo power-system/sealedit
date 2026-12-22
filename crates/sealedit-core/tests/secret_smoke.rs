@@ -1,4 +1,5 @@
-use sealedit_core::secret::{Password, SecretBuf, SecretBytes32};
+use sealedit_core::password::Password;
+use sealedit_core::secret::{SecretBuf, SecretBytes32};
 
 #[test]
 fn secret_bytes32_roundtrip() {

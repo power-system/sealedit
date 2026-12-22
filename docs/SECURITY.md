@@ -11,7 +11,7 @@ All anti-optimization zeroing MUST delegate to `zeroize`. This project only writ
 ## Erasure Contract
 
 - Values owned by `zeroize` are erased by `zeroize`.
-- `crates/sealedit-core/src/secret.rs` is the single erasure call site in core. `rg 'Zeroizing|zeroize\(' crates/sealedit-core/src` must resolve to that file only; `security_regression` checks erasure coverage against the A3/A4/A7/A8/A10 defect classes.
+- `crates/sealedit-core/src/secret.rs`, `crates/sealedit-core/src/password.rs`, and `crates/sealedit-core/src/seed.rs` are the only erasure call sites in core. `rg 'Zeroizing|zeroize\(' crates/sealedit-core/src` must resolve to those three files only; `security_regression` checks erasure coverage against the A3/A4/A7/A8/A10 defect classes.
 
 ## Reporting
 
