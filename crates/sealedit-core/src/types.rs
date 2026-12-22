@@ -1,6 +1,7 @@
 use std::fmt;
+use zeroize::ZeroizeOnDrop;
 
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use crate::secret;
 
 /// Maximum number of key-tree levels traversed during unlock.
 pub const MAX_NODE_DEPTH: usize = 32;
@@ -12,6 +13,8 @@ pub const MAX_PLAINTEXT_BYTES: u64 = 256 * 1024 * 1024;
 ///
 /// `PartialEq` is derived for path equality checks only; it is not a
 /// constant-time comparison and must not be used for secret verification.
+/// `Debug` is redacted so assertion macros can use it without printing
+/// secret bytes.
 #[derive(PartialEq, Eq)]
 pub struct NodeSeed([u8; 16]);
 
@@ -25,15 +28,9 @@ impl NodeSeed {
     }
 }
 
-impl Zeroize for NodeSeed {
-    fn zeroize(&mut self) {
-        self.0.zeroize();
-    }
-}
-
 impl Drop for NodeSeed {
     fn drop(&mut self) {
-        self.zeroize();
+        secret::wipe_seed(&mut self.0);
     }
 }
 
@@ -45,32 +42,9 @@ impl fmt::Debug for NodeSeed {
     }
 }
 
-/// 32-byte key for a node in the key tree.
-pub struct NodeKey([u8; 32]);
-
-impl NodeKey {
-    pub fn new(bytes: [u8; 32]) -> Self {
-        Self(bytes)
-    }
-
-    pub fn as_bytes(&self) -> &[u8; 32] {
-        &self.0
-    }
-}
-
-impl Zeroize for NodeKey {
-    fn zeroize(&mut self) {
-        self.0.zeroize();
-    }
-}
-
-impl Drop for NodeKey {
-    fn drop(&mut self) {
-        self.zeroize();
-    }
-}
-
-impl ZeroizeOnDrop for NodeKey {}
+/// 32-byte key for a node in the key tree. The tree root is the node at an
+/// empty path, so `RootKey` is a semantic alias of this type.
+pub type NodeKey = secret::SecretBytes32;
 
 /// The key at the tree root. Same type as `NodeKey`; kept as a name for
 /// call sites that unwrap a keystore slot.
