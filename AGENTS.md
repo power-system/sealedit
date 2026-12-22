@@ -27,6 +27,10 @@ These rules apply to **every task**, without exception.
   3. Wait for explicit user approval for **both** the diff and the message.
 - Only after receiving explicit confirmation may you commit.
 - If the user did not ask for a commit in the current task, do not suggest or perform one.
+- At the end of every task, include exactly one summary line in the completion report that can be used verbatim as a git commit message. Format: `commit: <subject>` on its own line, Conventional Commits, imperative mood, scope matching the primary crate or area touched (`core`, `cli`, `carrier`, `platform`, `editor`, `cache`, `deps`, `security`, `bench`), no body, no trailing period, preferably under 72 characters, English only.
+- This line is a deliverable of the completion report, NOT a commit suggestion, NOT a request to commit, and NOT an authorization to run `git commit`. The commit gate above is unchanged: show the full `git diff`, propose the commit message, and wait for explicit approval of both before any commit.
+- If the task ends at validation without a commit request, still include the line and stop. Do not run `git commit`, do not ask for approval, do not suggest committing.
+- When the user later asks to commit, reuse this exact subject as the proposed commit message unless the user overrides it; do not invent a different wording.
 
 ### 3. One Task, One Commit
 
