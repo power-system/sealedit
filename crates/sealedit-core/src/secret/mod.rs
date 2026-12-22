@@ -16,6 +16,16 @@ impl SecretBytes32 {
         Self(Zeroizing::new(bytes))
     }
 
+    /// Create a zeroized buffer for in-place derivation.
+    pub(crate) fn zeroed() -> Self {
+        Self(Zeroizing::new([0u8; 32]))
+    }
+
+    /// Mutable view for in-place derivation into the `Zeroizing` buffer.
+    pub(crate) fn as_mut_bytes(&mut self) -> &mut [u8; 32] {
+        &mut self.0
+    }
+
     pub fn as_bytes(&self) -> &[u8; 32] {
         &self.0
     }

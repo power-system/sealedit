@@ -17,6 +17,12 @@ pub enum Error {
     #[error("invalid node path")]
     InvalidNodePath,
 
+    #[error("unsupported Argon2 parameters: {0}")]
+    UnsupportedArgon2Params(argon2::Error),
+
+    #[error("Argon2 key derivation failed: {0}")]
+    KdfFailed(argon2::Error),
+
     #[error("no usable key slot")]
     NoSlot,
 

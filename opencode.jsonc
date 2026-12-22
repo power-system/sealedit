@@ -18,22 +18,12 @@
     },
     {
       "action": "shell",
-      "resource": "git log *",
+      "resource": "ls *",
       "effect": "allow"
     },
     {
       "action": "shell",
-      "resource": "git show *",
-      "effect": "allow"
-    },
-    {
-      "action": "shell",
-      "resource": "cargo test *",
-      "effect": "allow"
-    },
-    {
-      "action": "shell",
-      "resource": "tail *",
+      "resource": "cat *",
       "effect": "allow"
     },
     {
@@ -45,6 +35,16 @@
       "action": "shell",
       "resource": "git commit *",
       "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git push *",
+      "effect": "deny"
+    },
+    {
+      "action": "external_directory",
+      "resource": "*",
+      "effect": "ask"
     }
-  ]
+  ],
 }
