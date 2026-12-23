@@ -116,9 +116,7 @@ mod vectors {
     ];
 
     pub const SLOT_AAD_V1_A: &[u8] = &[
-        // version(1)
-        0x01, // slot_index(1)
-        0x00, // slot_type(1)
+        // slot_type(1)
         0x01, // nonce(24)
         0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e,
         0x5f, 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, // salt(16)
@@ -126,16 +124,12 @@ mod vectors {
         0x4f, // m_cost(4, BE)
         0x00, 0x01, 0x00, 0x00, // t_cost(4, BE)
         0x00, 0x00, 0x00, 0x03, // p_cost(4, BE)
-        0x00, 0x00, 0x00, 0x04, // slot_count(1)
-        0x02, // algo_id(1)
-        0x01, // revision(8, BE)
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+        0x00, 0x00, 0x00, 0x04, // algo_id(1)
+        0x01,
     ];
 
     pub const SLOT_AAD_V1_B: &[u8] = &[
-        // version(1)
-        0x01, // slot_index(1)
-        0x00, // slot_type(1)
+        // slot_type(1)
         0x02, // nonce(24)
         0xe0, 0xe1, 0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xeb, 0xec, 0xed, 0xee,
         0xef, 0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, // salt(16)
@@ -143,10 +137,8 @@ mod vectors {
         0xdf, // m_cost(4, BE)
         0x00, 0x02, 0x00, 0x00, // t_cost(4, BE)
         0x00, 0x00, 0x00, 0x04, // p_cost(4, BE)
-        0x00, 0x00, 0x00, 0x02, // slot_count(1)
-        0x01, // algo_id(1)
-        0x03, // revision(8, BE)
-        0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+        0x00, 0x00, 0x00, 0x02, // algo_id(1)
+        0x03,
     ];
 }
 
@@ -248,47 +240,42 @@ fn slot_layout_is_104_bytes() {
         assert_eq!(slot[56..104].len(), 48);
     }
     assert_eq!(SLOT_V1_A[0], 0x01);
-    assert_eq!(&SLOT_V1_A[1..17], &SLOT_AAD_V1_A[27..43]);
+    assert_eq!(&SLOT_V1_A[1..17], &SLOT_AAD_V1_A[25..41]);
     assert_eq!(&SLOT_V1_A[17..21], &65536u32.to_be_bytes());
     assert_eq!(&SLOT_V1_A[21..25], &3u32.to_be_bytes());
     assert_eq!(&SLOT_V1_A[25..29], &4u32.to_be_bytes());
-    assert_eq!(&SLOT_V1_A[29..53], &SLOT_AAD_V1_A[3..27]);
+    assert_eq!(&SLOT_V1_A[29..53], &SLOT_AAD_V1_A[1..25]);
+    assert_eq!(SLOT_V1_A[53], SLOT_AAD_V1_A[53]);
     assert_eq!(SLOT_V1_A[53], ALGO_XCHACHA20_POLY1305);
 
     assert_eq!(SLOT_V1_B[0], 0x02);
-    assert_eq!(&SLOT_V1_B[1..17], &SLOT_AAD_V1_B[27..43]);
+    assert_eq!(&SLOT_V1_B[1..17], &SLOT_AAD_V1_B[25..41]);
     assert_eq!(&SLOT_V1_B[17..21], &131072u32.to_be_bytes());
     assert_eq!(&SLOT_V1_B[21..25], &4u32.to_be_bytes());
     assert_eq!(&SLOT_V1_B[25..29], &2u32.to_be_bytes());
-    assert_eq!(&SLOT_V1_B[29..53], &SLOT_AAD_V1_B[3..27]);
+    assert_eq!(&SLOT_V1_B[29..53], &SLOT_AAD_V1_B[1..25]);
+    assert_eq!(SLOT_V1_B[53], SLOT_AAD_V1_B[53]);
     assert_eq!(SLOT_V1_B[53], ALGO_HYBRID_KEM_SLOT);
 }
 
 #[test]
-fn slot_aad_layout_is_65_bytes() {
+fn slot_aad_layout_is_54_bytes() {
     for aad in [SLOT_AAD_V1_A, SLOT_AAD_V1_B] {
-        assert_eq!(aad.len(), 65);
-        assert_eq!(aad[0], 0x01);
-        assert_eq!(aad[3..27].len(), 24);
-        assert_eq!(aad[27..43].len(), 16);
+        assert_eq!(aad.len(), 54);
+        assert_eq!(aad[1..25].len(), 24);
+        assert_eq!(aad[25..41].len(), 16);
     }
-    assert_eq!(SLOT_AAD_V1_A[1], 0x00);
-    assert_eq!(SLOT_AAD_V1_A[2], SLOT_V1_A[0]);
-    assert_eq!(&SLOT_AAD_V1_A[43..47], &65536u32.to_be_bytes());
-    assert_eq!(&SLOT_AAD_V1_A[47..51], &3u32.to_be_bytes());
-    assert_eq!(&SLOT_AAD_V1_A[51..55], &4u32.to_be_bytes());
-    assert_eq!(SLOT_AAD_V1_A[55], KEYSTORE_HEADER_V1_A[8]);
-    assert_eq!(SLOT_AAD_V1_A[56], SLOT_V1_A[53]);
-    assert_eq!(&SLOT_AAD_V1_A[57..65], &KEYSTORE_HEADER_V1_A[9..17]);
+    assert_eq!(SLOT_AAD_V1_A[0], SLOT_V1_A[0]);
+    assert_eq!(&SLOT_AAD_V1_A[41..45], &65536u32.to_be_bytes());
+    assert_eq!(&SLOT_AAD_V1_A[45..49], &3u32.to_be_bytes());
+    assert_eq!(&SLOT_AAD_V1_A[49..53], &4u32.to_be_bytes());
+    assert_eq!(SLOT_AAD_V1_A[53], SLOT_V1_A[53]);
 
-    assert_eq!(SLOT_AAD_V1_B[1], 0x00);
-    assert_eq!(SLOT_AAD_V1_B[2], SLOT_V1_B[0]);
-    assert_eq!(&SLOT_AAD_V1_B[43..47], &131072u32.to_be_bytes());
-    assert_eq!(&SLOT_AAD_V1_B[47..51], &4u32.to_be_bytes());
-    assert_eq!(&SLOT_AAD_V1_B[51..55], &2u32.to_be_bytes());
-    assert_eq!(SLOT_AAD_V1_B[55], KEYSTORE_HEADER_V1_B[8]);
-    assert_eq!(SLOT_AAD_V1_B[56], SLOT_V1_B[53]);
-    assert_eq!(&SLOT_AAD_V1_B[57..65], &KEYSTORE_HEADER_V1_B[9..17]);
+    assert_eq!(SLOT_AAD_V1_B[0], SLOT_V1_B[0]);
+    assert_eq!(&SLOT_AAD_V1_B[41..45], &131072u32.to_be_bytes());
+    assert_eq!(&SLOT_AAD_V1_B[45..49], &4u32.to_be_bytes());
+    assert_eq!(&SLOT_AAD_V1_B[49..53], &2u32.to_be_bytes());
+    assert_eq!(SLOT_AAD_V1_B[53], SLOT_V1_B[53]);
 }
 
 #[test]
@@ -308,7 +295,7 @@ fn algo_id_0x03_is_a_hybrid_slot_not_a_pq_aead() {
     assert_eq!(ALGO_HYBRID_KEM_SLOT, 0x03);
     // 0x03 lives in the slot algo_id space only.
     assert_eq!(SLOT_V1_B[53], ALGO_HYBRID_KEM_SLOT);
-    assert_eq!(SLOT_AAD_V1_B[56], ALGO_HYBRID_KEM_SLOT);
+    assert_eq!(SLOT_AAD_V1_B[53], ALGO_HYBRID_KEM_SLOT);
     assert_ne!(HEADER_V1_A[8], ALGO_HYBRID_KEM_SLOT);
     assert_ne!(HEADER_V1_B[8], ALGO_HYBRID_KEM_SLOT);
 }

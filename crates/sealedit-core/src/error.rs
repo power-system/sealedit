@@ -8,6 +8,9 @@ pub enum Error {
     #[error("invalid wrapped root key length: {0}")]
     InvalidWrappedLen(usize),
 
+    #[error("invalid slot length: expected {expected} bytes, got {actual}")]
+    InvalidSlotLen { expected: usize, actual: usize },
+
     #[error("invalid header magic")]
     InvalidMagic,
 

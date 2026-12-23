@@ -7,7 +7,7 @@ Status: **FROZEN** for v1. Gate G1. Every later step uses this layout as the sin
 - `||` denotes byte concatenation in the exact order written.
 - All multi-byte integers are big-endian (BE) unless stated otherwise.
 - Offsets are 0-based from the start of the structure.
-- `slot_index` is 0-based and one byte wide; `slot_count` is one byte wide.
+- `slot_count` is one byte wide.
 - `u64 BE(8)` and `u32 BE(4)` denote fixed-width BE integers.
 - Magic values are raw bytes. Hex bytes are written as space-separated two-digit values, for example `53 45 44`. A NUL byte is written as `00`.
 
@@ -75,30 +75,26 @@ Total: `7 + 1 + 1 + 8 = 17`. The NUL notation in early drafts was a display term
 
 Total: `1 + 16 + 4 + 4 + 4 + 24 + 1 + 2 + 48 = 104`.
 
-### 3.3 Slot AAD (65 bytes)
+### 3.3 Slot AAD (54 bytes)
 
 ~~~text
-slot_aad = version || slot_index || slot_type || nonce || salt
-        || m_cost || t_cost || p_cost || slot_count || algo_id || revision
+slot_aad = slot_type || nonce || salt
+        || m_cost || t_cost || p_cost || algo_id
 ~~~
 
 | Component | Size | Source |
 | --- | --- | --- |
-| `version` | 1 | keystore header |
-| `slot_index` | 1 | 0-based position of this slot |
 | `slot_type` | 1 | slot field |
 | `nonce` | 24 | slot field |
 | `salt` | 16 | slot field |
 | `m_cost` | 4 BE | slot field |
 | `t_cost` | 4 BE | slot field |
 | `p_cost` | 4 BE | slot field |
-| `slot_count` | 1 | keystore header |
 | `algo_id` | 1 | slot field |
-| `revision` | 8 BE | keystore header |
 
-Total: `1 + 1 + 1 + 24 + 16 + 4 + 4 + 4 + 1 + 1 + 8 = 65`.
+Total: `1 + 24 + 16 + 4 + 4 + 4 + 1 = 54`.
 
-Binding `salt`, KDF costs, `slot_count`, `algo_id` and `revision` prevents parameter downgrade, slot reordering, algorithm substitution and stale-keystore replay.
+Slot AAD contains only slot-local fields, so slots are independent: adding, removing or reordering a slot does not change any other slot's AAD or tag. Binding `slot_type`, `salt`, KDF costs, `nonce` and `algo_id` prevents parameter downgrade and algorithm substitution.
 
 ## 4. KDF derivation
 
@@ -150,7 +146,7 @@ Any other `aead_id` is reserved and MUST be rejected as `UnsupportedAead`. The `
    `aead_id` change => `nonce_len`/`tag_len` change => header width and AAD change => tag fails. Because `content_aad` is the header itself and includes `aead_id`, no AEAD substitution can authenticate under the original tag. `nonce_len` and `tag_len` are looked up from the section 5.1 table for the header's `aead_id`, so a different algorithm's nonce/tag lengths also change the header width and thus the AAD.
 2. `generation` is present in both the header and `content_aad`; AEAD integrity alone does not prevent whole-file rollback, so an anti-rollback record is required at the runtime layer.
 3. `wrapped_len` MUST equal 48 for slot `algo_id = 0x01`. Any other value is a hard parse error, not a tolerant read.
-4. `revision` is present in both the keystore header and `slot_aad`; cached entries are invalidated when it changes.
+4. `revision` is present in the keystore header and invalidates cached entries when it changes. It is not part of `slot_aad`; each slot is authenticated independently, so adding or removing slots does not affect other slots.
 5. The fixed header prefix offsets and widths (0..49) and the slot field widths are frozen; `content_nonce` width is `nonce_len(aead_id)` from section 5.1 and is the only variable-width field. Adding or moving a fixed field is a v2 format change; adding a section 5.1 `aead_id` row with explicit `nonce_len` and `tag_len` is additive.
 
 ## 7. Fixed test vectors
@@ -166,8 +162,8 @@ SLOT_V1_A: 01404142434445464748494a4b4c4d4e4f00010000000000030000000450515253545
 SLOT_V1_B: 02d0d1d2d3d4d5d6d7d8d9dadbdcdddedf000200000000000400000002e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f70300305a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a
 CONTENT_AAD_V1_A: 5345444954310001010000000000000001000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f3031323334353637
 CONTENT_AAD_V1_B: 5345444954310001010102030405060708a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7
-SLOT_AAD_V1_A: 010001505152535455565758595a5b5c5d5e5f6061626364656667404142434445464748494a4b4c4d4e4f00010000000000030000000402010000000000000001
-SLOT_AAD_V1_B: 010002e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7d0d1d2d3d4d5d6d7d8d9dadbdcdddedf00020000000000040000000201030102030405060708
+SLOT_AAD_V1_A: 01505152535455565758595a5b5c5d5e5f6061626364656667404142434445464748494a4b4c4d4e4f00010000000000030000000401
+SLOT_AAD_V1_B: 02e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7d0d1d2d3d4d5d6d7d8d9dadbdcdddedf00020000000000040000000203
 ~~~
 
 By definition `CONTENT_AAD_V1_*` equals `HEADER_V1_*` byte-for-byte; the hex is repeated so the document set is self-contained.
