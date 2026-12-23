@@ -5,6 +5,9 @@ pub enum Error {
     #[error("authentication failed: keystore or ciphertext failed integrity check")]
     AuthFailed,
 
+    #[error("invalid wrapped root key length: {0}")]
+    InvalidWrappedLen(usize),
+
     #[error("unsupported format version: {0}")]
     UnsupportedVersion(u8),
 

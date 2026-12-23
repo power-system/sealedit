@@ -5,12 +5,10 @@
 //! new content algorithm is a new `ContentAead` variant and match arm; the
 //! fixed header prefix offsets never move.
 
-use chacha20poly1305::XChaCha20Poly1305;
-use chacha20poly1305::aead::{Aead, Key, KeyInit, Nonce, Payload};
-
 use crate::error::{Error, Result};
 use crate::secret::SecretBuf;
 use crate::secret::key::NodeKey;
+use crate::xchacha::{decrypt_xchacha20_poly1305, encrypt_xchacha20_poly1305};
 
 /// Fixed header prefix before the algorithm-dependent `content_nonce`:
 /// `magic(7) || version(1) || aead_id(1) || generation(8)
@@ -136,50 +134,6 @@ impl ContentAead {
         }
         Ok(())
     }
-}
-
-fn encrypt_xchacha20_poly1305(
-    key: &NodeKey,
-    nonce: &[u8],
-    aad: &[u8],
-    plaintext: &[u8],
-) -> Result<Vec<u8>> {
-    let cipher = new_xchacha20_poly1305(key);
-    let payload = Payload {
-        msg: plaintext,
-        aad,
-    };
-    cipher
-        .encrypt(nonce_ref(nonce)?, payload)
-        .map_err(|_| Error::AuthFailed)
-}
-
-fn decrypt_xchacha20_poly1305(
-    key: &NodeKey,
-    nonce: &[u8],
-    aad: &[u8],
-    ciphertext: &[u8],
-) -> Result<SecretBuf> {
-    let cipher = new_xchacha20_poly1305(key);
-    let payload = Payload {
-        msg: ciphertext,
-        aad,
-    };
-    let plaintext = cipher
-        .decrypt(nonce_ref(nonce)?, payload)
-        .map_err(|_| Error::AuthFailed)?;
-    Ok(SecretBuf::from_vec(plaintext))
-}
-
-fn new_xchacha20_poly1305(key: &NodeKey) -> XChaCha20Poly1305 {
-    let key: &Key<XChaCha20Poly1305> = (&key.as_bytes()[..])
-        .try_into()
-        .expect("32-byte key fits the XChaCha20Poly1305 key size");
-    XChaCha20Poly1305::new(key)
-}
-
-fn nonce_ref(nonce: &[u8]) -> Result<&Nonce<XChaCha20Poly1305>> {
-    nonce.try_into().map_err(|_| Error::AuthFailed)
 }
 
 #[cfg(test)]

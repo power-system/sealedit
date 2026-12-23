@@ -3,4 +3,7 @@ pub mod error;
 pub mod hkdf;
 pub mod kdf;
 pub mod secret;
+pub mod slot;
 pub mod types;
+
+mod xchacha;

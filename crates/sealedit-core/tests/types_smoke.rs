@@ -1,6 +1,7 @@
 use sealedit_core::secret::key::{NodeKey, RootKey};
 use sealedit_core::secret::seed::NodeSeed;
-use sealedit_core::types::{Argon2Params, MAX_NODE_DEPTH, MAX_PLAINTEXT_BYTES};
+use sealedit_core::slot::argon2::Argon2Params;
+use sealedit_core::types::{MAX_NODE_DEPTH, MAX_PLAINTEXT_BYTES};
 
 #[test]
 fn node_seed_partial_eq_is_usable() {

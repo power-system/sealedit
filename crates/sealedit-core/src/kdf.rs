@@ -5,7 +5,7 @@ use argon2::{Algorithm, Argon2, Params, Version};
 use crate::error::{Error, Result};
 use crate::secret::SecretBytes32;
 use crate::secret::password::Password;
-use crate::types::Argon2Params;
+use crate::slot::argon2::Argon2Params;
 
 /// Derive the 32-byte password key (`PK`) with Argon2id v19.
 pub fn derive_password_key(
@@ -31,7 +31,7 @@ mod tests {
     use crate::error::Error;
     use crate::secret::SecretBytes32;
     use crate::secret::password::Password;
-    use crate::types::Argon2Params;
+    use crate::slot::argon2::Argon2Params;
 
     #[test]
     fn derives_pk_with_default_params() {
