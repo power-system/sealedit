@@ -4,9 +4,11 @@ use crate::error::{Error, Result};
 use crate::secret::SecretBuf;
 use crate::secret::key::NodeKey;
 
-use super::AEAD_AES256_GCM_SIV_ID;
 use super::content_trait::ContentAead;
 use super::validation::{validate_ciphertext_len, validate_nonce_and_aad};
+
+/// Content `aead_id` for AES-256-GCM-SIV.
+pub const AEAD_AES256_GCM_SIV_ID: u8 = 0x02;
 
 /// AES-256-GCM-SIV content AEAD: 12-byte nonce, 16-byte tag.
 ///
@@ -16,13 +18,8 @@ use super::validation::{validate_ciphertext_len, validate_nonce_and_aad};
 pub struct Aes256GcmSivAead;
 
 impl ContentAead for Aes256GcmSivAead {
-    fn id(&self) -> u8 {
-        AEAD_AES256_GCM_SIV_ID
-    }
-
-    fn nonce_len(&self) -> usize {
-        12
-    }
+    const AEAD_ID: u8 = AEAD_AES256_GCM_SIV_ID;
+    const NONCE_LEN: usize = 12;
 
     fn tag_len(&self) -> usize {
         16
@@ -54,9 +51,10 @@ impl ContentAead for Aes256GcmSivAead {
 
 #[cfg(test)]
 mod tests {
-    use super::Aes256GcmSivAead;
-    use crate::content::{AEAD_AES256_GCM_SIV_ID, ContentAead};
+    use super::{AEAD_AES256_GCM_SIV_ID, Aes256GcmSivAead};
+    use crate::content::ContentAead;
     use crate::error::Error;
+    use crate::header::HEADER_PREFIX_LEN;
     use crate::secret::key::NodeKey;
 
     #[test]
@@ -64,7 +62,7 @@ mod tests {
         let aead = Aes256GcmSivAead;
         let key = NodeKey::new([0x11; 32]);
         let nonce = aead.random_nonce();
-        let aad = vec![0u8; aead.header_len()];
+        let aad = vec![0u8; HEADER_PREFIX_LEN + aead.nonce_len()];
 
         let err = aead
             .encrypt(&key, &nonce, &aad, b"plaintext")

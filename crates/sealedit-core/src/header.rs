@@ -8,8 +8,13 @@
 //! variable-width field. The encoded header is also the content AAD
 //! (FORMAT.md section 2.2).
 
-use crate::content::{CONTENT_HEADER_PREFIX_LEN, aead_from_id};
+use crate::content::nonce_len;
 use crate::error::{Error, Result};
+
+/// Fixed header prefix before the algorithm-dependent `content_nonce`:
+/// `magic(7) || version(1) || aead_id(1) || generation(8)
+/// || parent_node_seed(16) || leaf_node_seed(16)`.
+pub const HEADER_PREFIX_LEN: usize = 49;
 
 /// Magic bytes for the v1 encrypted file header: ASCII `SEDIT1` plus NUL.
 pub const FILE_HEADER_MAGIC: [u8; 7] = *b"SEDIT1\0";
@@ -40,10 +45,10 @@ impl FileHeader {
         leaf_node_seed: [u8; NODE_SEED_LEN],
         content_nonce: Vec<u8>,
     ) -> Result<Self> {
-        let aead = aead_from_id(aead_id)?;
-        if content_nonce.len() != aead.nonce_len() {
+        let nonce_len = nonce_len(aead_id)?;
+        if content_nonce.len() != nonce_len {
             return Err(Error::InvalidNonceLen {
-                expected: aead.nonce_len(),
+                expected: nonce_len,
                 actual: content_nonce.len(),
             });
         }
@@ -64,7 +69,7 @@ impl FileHeader {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         if bytes.len() < 8 {
             return Err(Error::InvalidHeaderLen {
-                expected: CONTENT_HEADER_PREFIX_LEN,
+                expected: HEADER_PREFIX_LEN,
                 actual: bytes.len(),
             });
         }
@@ -76,13 +81,12 @@ impl FileHeader {
         }
         if bytes.len() < 9 {
             return Err(Error::InvalidHeaderLen {
-                expected: CONTENT_HEADER_PREFIX_LEN,
+                expected: HEADER_PREFIX_LEN,
                 actual: bytes.len(),
             });
         }
 
-        let aead = aead_from_id(bytes[8])?;
-        let expected = CONTENT_HEADER_PREFIX_LEN + aead.nonce_len();
+        let expected = HEADER_PREFIX_LEN + nonce_len(bytes[8])?;
         if bytes.len() != expected {
             return Err(Error::InvalidHeaderLen {
                 expected,
@@ -100,10 +104,10 @@ impl FileHeader {
         let mut leaf_node_seed = [0u8; NODE_SEED_LEN];
         leaf_node_seed.copy_from_slice(&bytes[33..49]);
 
-        let content_nonce = bytes[CONTENT_HEADER_PREFIX_LEN..expected].to_vec();
+        let content_nonce = bytes[HEADER_PREFIX_LEN..expected].to_vec();
 
         Ok(Self {
-            aead_id: aead.id(),
+            aead_id: bytes[8],
             generation,
             parent_node_seed,
             leaf_node_seed,
@@ -143,7 +147,7 @@ impl FileHeader {
 
     /// Encoded header length: `49 + nonce_len(aead_id)`.
     pub fn header_len(&self) -> usize {
-        CONTENT_HEADER_PREFIX_LEN + self.content_nonce.len()
+        HEADER_PREFIX_LEN + self.content_nonce.len()
     }
 
     /// Encode the header with big-endian integers.

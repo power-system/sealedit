@@ -5,22 +5,19 @@ use crate::secret::SecretBuf;
 use crate::secret::key::NodeKey;
 use crate::xchacha::{decrypt_xchacha20_poly1305, encrypt_xchacha20_poly1305};
 
-use super::AEAD_XCHACHA20_POLY1305_ID;
 use super::content_trait::ContentAead;
 use super::validation::{validate_ciphertext_len, validate_nonce_and_aad};
+
+/// Content `aead_id` for XChaCha20-Poly1305.
+pub const AEAD_XCHACHA20_POLY1305_ID: u8 = 0x01;
 
 /// XChaCha20-Poly1305 content AEAD: 24-byte nonce, 16-byte tag.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct XChaCha20Poly1305Aead;
 
 impl ContentAead for XChaCha20Poly1305Aead {
-    fn id(&self) -> u8 {
-        AEAD_XCHACHA20_POLY1305_ID
-    }
-
-    fn nonce_len(&self) -> usize {
-        24
-    }
+    const AEAD_ID: u8 = AEAD_XCHACHA20_POLY1305_ID;
+    const NONCE_LEN: usize = 24;
 
     fn tag_len(&self) -> usize {
         16
@@ -55,6 +52,7 @@ mod tests {
     use super::XChaCha20Poly1305Aead;
     use crate::content::ContentAead;
     use crate::error::Error;
+    use crate::header::HEADER_PREFIX_LEN;
     use crate::secret::key::NodeKey;
 
     #[test]
@@ -62,7 +60,7 @@ mod tests {
         let aead = XChaCha20Poly1305Aead;
         let key = NodeKey::new([0x11; 32]);
         let nonce = aead.random_nonce();
-        let aad = vec![0u8; aead.header_len()];
+        let aad = vec![0u8; HEADER_PREFIX_LEN + aead.nonce_len()];
         let plaintext = b"sealedit content payload";
 
         let ciphertext = aead
@@ -80,7 +78,7 @@ mod tests {
         let aead = XChaCha20Poly1305Aead;
         let key = NodeKey::new([0x11; 32]);
         let nonce = aead.random_nonce();
-        let aad = vec![0u8; aead.header_len()];
+        let aad = vec![0u8; HEADER_PREFIX_LEN + aead.nonce_len()];
 
         let err = match aead.decrypt(&key, &nonce, &aad, &[0u8; 15]) {
             Ok(_) => panic!("short ciphertext must fail"),

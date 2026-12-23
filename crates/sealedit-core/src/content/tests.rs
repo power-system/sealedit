@@ -1,23 +1,25 @@
-use super::{
-    AEAD_AES256_GCM_SIV_ID, AEAD_XCHACHA20_POLY1305_ID, Aes256GcmSivAead,
-    CONTENT_HEADER_PREFIX_LEN, ContentAead, XChaCha20Poly1305Aead, aead_from_id,
-};
+use super::aes::{AEAD_AES256_GCM_SIV_ID, Aes256GcmSivAead};
+use super::xchacha20::{AEAD_XCHACHA20_POLY1305_ID, XChaCha20Poly1305Aead};
+use super::{ContentAead, aead_from_id};
 use crate::error::Error;
+use crate::header::HEADER_PREFIX_LEN;
 use crate::secret::key::NodeKey;
 
 fn test_key(byte: u8) -> NodeKey {
     NodeKey::new([byte; 32])
 }
 
-fn xchacha() -> &'static dyn ContentAead {
+fn xchacha() -> impl ContentAead {
     aead_from_id(AEAD_XCHACHA20_POLY1305_ID).expect("supported aead id")
 }
 
-fn test_aad(aead: &dyn ContentAead) -> Vec<u8> {
-    (0..aead.header_len()).map(|i| i as u8).collect()
+fn test_aad(aead: &impl ContentAead) -> Vec<u8> {
+    (0..HEADER_PREFIX_LEN + aead.nonce_len())
+        .map(|i| i as u8)
+        .collect()
 }
 
-fn test_nonce(aead: &dyn ContentAead) -> Vec<u8> {
+fn test_nonce(aead: &impl ContentAead) -> Vec<u8> {
     (0..aead.nonce_len()).map(|i| 0xc0 ^ i as u8).collect()
 }
 
@@ -25,8 +27,8 @@ fn test_nonce(aead: &dyn ContentAead) -> Vec<u8> {
 fn round_trips_plaintext() {
     let aead = xchacha();
     let key = test_key(0x11);
-    let nonce = test_nonce(aead);
-    let aad = test_aad(aead);
+    let nonce = test_nonce(&aead);
+    let aad = test_aad(&aead);
     let plaintext = b"sealedit content payload";
 
     let ciphertext = aead
@@ -45,8 +47,8 @@ fn round_trips_plaintext() {
 fn empty_plaintext_produces_tag_only_ciphertext() {
     let aead = xchacha();
     let key = test_key(0x11);
-    let nonce = test_nonce(aead);
-    let aad = test_aad(aead);
+    let nonce = test_nonce(&aead);
+    let aad = test_aad(&aead);
 
     let ciphertext = aead
         .encrypt(&key, &nonce, &aad, b"")
@@ -63,13 +65,13 @@ fn empty_plaintext_produces_tag_only_ciphertext() {
 fn tampering_any_content_aad_byte_fails_authentication() {
     let aead = xchacha();
     let key = test_key(0x11);
-    let nonce = test_nonce(aead);
-    let aad = test_aad(aead);
+    let nonce = test_nonce(&aead);
+    let aad = test_aad(&aead);
     let ciphertext = aead
         .encrypt(&key, &nonce, &aad, b"authenticated header")
         .expect("encrypt");
 
-    for i in 0..aead.header_len() {
+    for i in 0..aad.len() {
         let mut tampered_aad = aad.clone();
         tampered_aad[i] ^= 0x01;
 
@@ -88,8 +90,8 @@ fn tampering_any_content_aad_byte_fails_authentication() {
 fn tampering_any_ciphertext_or_tag_byte_fails_authentication() {
     let aead = xchacha();
     let key = test_key(0x11);
-    let nonce = test_nonce(aead);
-    let aad = test_aad(aead);
+    let nonce = test_nonce(&aead);
+    let aad = test_aad(&aead);
     let ciphertext = aead
         .encrypt(&key, &nonce, &aad, b"authenticated body")
         .expect("encrypt");
@@ -113,8 +115,8 @@ fn tampering_any_ciphertext_or_tag_byte_fails_authentication() {
 fn wrong_nonce_fails_authentication() {
     let aead = xchacha();
     let key = test_key(0x11);
-    let nonce = test_nonce(aead);
-    let aad = test_aad(aead);
+    let nonce = test_nonce(&aead);
+    let aad = test_aad(&aead);
     let ciphertext = aead
         .encrypt(&key, &nonce, &aad, b"nonce bound")
         .expect("encrypt");
@@ -131,8 +133,8 @@ fn wrong_nonce_fails_authentication() {
 #[test]
 fn wrong_key_fails_authentication() {
     let aead = xchacha();
-    let nonce = test_nonce(aead);
-    let aad = test_aad(aead);
+    let nonce = test_nonce(&aead);
+    let aad = test_aad(&aead);
     let ciphertext = aead
         .encrypt(&test_key(0x11), &nonce, &aad, b"key bound")
         .expect("encrypt");
@@ -148,8 +150,8 @@ fn wrong_key_fails_authentication() {
 fn ciphertext_shorter_than_tag_fails_authentication() {
     let aead = xchacha();
     let key = test_key(0x11);
-    let nonce = test_nonce(aead);
-    let aad = test_aad(aead);
+    let nonce = test_nonce(&aead);
+    let aad = test_aad(&aead);
 
     for len in 0..aead.tag_len() {
         let err = aead
@@ -169,20 +171,20 @@ fn aead_id_selects_algorithm_and_lengths() {
     assert_eq!(chacha.id(), AEAD_XCHACHA20_POLY1305_ID);
     assert_eq!(chacha.nonce_len(), 24);
     assert_eq!(chacha.tag_len(), 16);
-    assert_eq!(chacha.header_len(), 73);
-    assert_eq!(
-        chacha.header_len(),
-        CONTENT_HEADER_PREFIX_LEN + chacha.nonce_len()
-    );
+    assert_eq!(HEADER_PREFIX_LEN + chacha.nonce_len(), 73);
 
     let aes = aead_from_id(AEAD_AES256_GCM_SIV_ID).expect("aes id");
     assert_eq!(aes.id(), AEAD_AES256_GCM_SIV_ID);
     assert_eq!(aes.nonce_len(), 12);
     assert_eq!(aes.tag_len(), 16);
-    assert_eq!(aes.header_len(), 61);
+    assert_eq!(HEADER_PREFIX_LEN + aes.nonce_len(), 61);
 
     let _: XChaCha20Poly1305Aead = XChaCha20Poly1305Aead;
     let _: Aes256GcmSivAead = Aes256GcmSivAead;
+    assert_eq!(XChaCha20Poly1305Aead::AEAD_ID, AEAD_XCHACHA20_POLY1305_ID);
+    assert_eq!(Aes256GcmSivAead::AEAD_ID, AEAD_AES256_GCM_SIV_ID);
+    assert_eq!(XChaCha20Poly1305Aead::NONCE_LEN, 24);
+    assert_eq!(Aes256GcmSivAead::NONCE_LEN, 12);
 }
 
 #[test]
@@ -203,7 +205,7 @@ fn unknown_and_slot_only_aead_ids_are_rejected() {
 fn aes_content_aead_is_dispatched_but_backend_is_not_wired_yet() {
     let aead = aead_from_id(AEAD_AES256_GCM_SIV_ID).expect("aes id");
     let nonce = aead.random_nonce();
-    let aad = vec![0u8; aead.header_len()];
+    let aad = vec![0u8; HEADER_PREFIX_LEN + aead.nonce_len()];
 
     let err = match aead.encrypt(&test_key(0x11), &nonce, &aad, b"plaintext") {
         Ok(_) => panic!("aes encryption must be rejected until implemented"),
@@ -229,7 +231,7 @@ fn malformed_nonce_or_aad_length_is_rejected() {
     let aead = xchacha();
     let key = test_key(0x11);
     let nonce = aead.random_nonce();
-    let aad = vec![0u8; aead.header_len()];
+    let aad = vec![0u8; HEADER_PREFIX_LEN + aead.nonce_len()];
 
     let short_nonce = &nonce[..aead.nonce_len() - 1];
     assert!(matches!(
@@ -237,7 +239,7 @@ fn malformed_nonce_or_aad_length_is_rejected() {
         Err(Error::AuthFailed)
     ));
 
-    let short_aad = &aad[..aead.header_len() - 1];
+    let short_aad = &aad[..aad.len() - 1];
     assert!(matches!(
         aead.encrypt(&key, &nonce, short_aad, b"data"),
         Err(Error::AuthFailed)

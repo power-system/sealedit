@@ -4,8 +4,6 @@ use crate::error::Result;
 use crate::secret::SecretBuf;
 use crate::secret::key::NodeKey;
 
-use super::CONTENT_HEADER_PREFIX_LEN;
-
 /// One content AEAD algorithm from its header id and lengths to encryption and
 /// decryption.
 ///
@@ -14,18 +12,23 @@ use super::CONTENT_HEADER_PREFIX_LEN;
 /// its `aead_id` in [`super::aead_from_id`].
 pub trait ContentAead {
     /// Content `aead_id` byte stored in the header and bound into content AAD.
-    fn id(&self) -> u8;
+    const AEAD_ID: u8;
 
     /// Nonce length in bytes for this content AEAD.
-    fn nonce_len(&self) -> usize;
+    const NONCE_LEN: usize;
+
+    /// Content `aead_id` byte stored in the header and bound into content AAD.
+    fn id(&self) -> u8 {
+        Self::AEAD_ID
+    }
+
+    /// Nonce length in bytes for this content AEAD.
+    fn nonce_len(&self) -> usize {
+        Self::NONCE_LEN
+    }
 
     /// Authentication tag length in bytes for this content AEAD.
     fn tag_len(&self) -> usize;
-
-    /// Header and content-AAD length in bytes: `49 + nonce_len`.
-    fn header_len(&self) -> usize {
-        CONTENT_HEADER_PREFIX_LEN + self.nonce_len()
-    }
 
     /// Generate a fresh random nonce of `nonce_len()` bytes.
     ///
@@ -39,7 +42,8 @@ pub trait ContentAead {
 
     /// Encrypt `plaintext` under `key`, `nonce` and `aad`.
     ///
-    /// `aad` must be the complete file header (`header_len()` bytes) and
+    /// `aad` must be the complete file header
+    /// ([`crate::header::HEADER_PREFIX_LEN`] + `nonce_len()` bytes) and
     /// `nonce` must be `nonce_len()` bytes; a length mismatch is rejected as
     /// [`crate::error::Error::AuthFailed`]. Returns
     /// `ciphertext || tag(tag_len())`.
@@ -48,7 +52,8 @@ pub trait ContentAead {
 
     /// Decrypt `ciphertext || tag(tag_len())` under `key`, `nonce` and `aad`.
     ///
-    /// `aad` must be the complete file header (`header_len()` bytes) and
+    /// `aad` must be the complete file header
+    /// ([`crate::header::HEADER_PREFIX_LEN`] + `nonce_len()` bytes) and
     /// `nonce` must be `nonce_len()` bytes. Any integrity failure, including
     /// a ciphertext shorter than `tag_len()`, maps to
     /// [`crate::error::Error::AuthFailed`]. Plaintext is returned in a

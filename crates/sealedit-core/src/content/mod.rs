@@ -16,16 +16,5 @@ pub mod xchacha20;
 
 pub use aes::Aes256GcmSivAead;
 pub use content_trait::ContentAead;
-pub use registry::aead_from_id;
+pub use registry::{aead_from_id, nonce_len};
 pub use xchacha20::XChaCha20Poly1305Aead;
-
-/// Fixed header prefix before the algorithm-dependent `content_nonce`:
-/// `magic(7) || version(1) || aead_id(1) || generation(8)
-/// || parent_node_seed(16) || leaf_node_seed(16)`.
-pub const CONTENT_HEADER_PREFIX_LEN: usize = 49;
-
-/// Content `aead_id` for XChaCha20-Poly1305.
-pub const AEAD_XCHACHA20_POLY1305_ID: u8 = 0x01;
-
-/// Content `aead_id` for AES-256-GCM-SIV.
-pub const AEAD_AES256_GCM_SIV_ID: u8 = 0x02;

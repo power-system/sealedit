@@ -150,9 +150,9 @@ mod vectors {
     ];
 }
 
-use sealedit_core::content::aead_from_id;
+use sealedit_core::content::{ContentAead, aead_from_id};
 use sealedit_core::error::Error;
-use sealedit_core::header::{FILE_FORMAT_VERSION, FileHeader};
+use sealedit_core::header::{FILE_FORMAT_VERSION, FileHeader, HEADER_PREFIX_LEN};
 use vectors::*;
 
 /// The §7 hex strings of FORMAT.md are machine-checked, not hand-reviewed.
@@ -199,8 +199,8 @@ fn header_length_and_nonce_width_follow_aead_id() {
     for header in [HEADER_V1_A, HEADER_V1_B] {
         let aead = aead_from_id(header[8]).expect("vector aead_id is supported");
         assert_eq!(aead.id(), ALGO_XCHACHA20_POLY1305);
-        assert_eq!(header.len(), aead.header_len());
-        assert_eq!(header.len(), 49 + aead.nonce_len());
+        assert_eq!(header.len(), HEADER_PREFIX_LEN + aead.nonce_len());
+        assert_eq!(HEADER_PREFIX_LEN, 49);
         assert_eq!(aead.nonce_len(), 24);
         assert_eq!(aead.tag_len(), 16);
         assert_eq!(&header[0..7], b"SEDIT1\0");
@@ -216,7 +216,7 @@ fn header_length_and_nonce_width_follow_aead_id() {
 fn content_aad_is_the_header_byte_for_byte() {
     for aad in [CONTENT_AAD_V1_A, CONTENT_AAD_V1_B] {
         let aead = aead_from_id(aad[8]).expect("vector aead_id is supported");
-        assert_eq!(aad.len(), aead.header_len());
+        assert_eq!(aad.len(), HEADER_PREFIX_LEN + aead.nonce_len());
     }
     assert_eq!(CONTENT_AAD_V1_A, HEADER_V1_A);
     assert_eq!(CONTENT_AAD_V1_B, HEADER_V1_B);
