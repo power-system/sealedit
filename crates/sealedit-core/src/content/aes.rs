@@ -2,7 +2,7 @@
 
 use crate::error::{Error, Result};
 use crate::secret::SecretBuf;
-use crate::secret::key::NodeKey;
+use crate::secret::SecretBytes;
 
 use super::content_trait::ContentAead;
 use super::validation::{validate_ciphertext_len, validate_nonce_and_aad};
@@ -27,7 +27,7 @@ impl ContentAead for Aes256GcmSivAead {
 
     fn encrypt(
         &self,
-        _key: &NodeKey,
+        _key: &SecretBytes<32>,
         nonce: &[u8],
         aad: &[u8],
         _plaintext: &[u8],
@@ -38,7 +38,7 @@ impl ContentAead for Aes256GcmSivAead {
 
     fn decrypt(
         &self,
-        _key: &NodeKey,
+        _key: &SecretBytes<32>,
         nonce: &[u8],
         aad: &[u8],
         ciphertext: &[u8],
@@ -55,12 +55,12 @@ mod tests {
     use crate::content::ContentAead;
     use crate::error::Error;
     use crate::header::HEADER_PREFIX_LEN;
-    use crate::secret::key::NodeKey;
+    use crate::secret::SecretBytes;
 
     #[test]
     fn backend_reports_unsupported_without_panicking() {
         let aead = Aes256GcmSivAead;
-        let key = NodeKey::new([0x11; 32]);
+        let key = SecretBytes::<32>::new([0x11; 32]);
         let nonce = aead.random_nonce();
         let aad = vec![0u8; HEADER_PREFIX_LEN + aead.nonce_len()];
 

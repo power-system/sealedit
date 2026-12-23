@@ -73,10 +73,9 @@ Dependency direction is one-way: `sealedit-core` defines traits; `sealedit-platf
 
 ## 6. Domain secret types (`sealedit-core`)
 
-- `SecretBytes32` (`Zeroizing<[u8; 32]>`): `PK`, `wrap_key`, `NodeKey`, `RootKey`. `RootKey = NodeKey` is a **type alias** of `SecretBytes32` (the root is the node at an empty path). No `Debug`, no `Clone`. S10.1 `mlock` hook attaches via `as_bytes()` with no platform dependency in core.
-- `SecretBuf` (`Zeroizing<Vec<u8>>`): `with_capacity(n)` allocates once; `append` returns `Err` rather than reallocating. `zeroize` 1.9.x erases the full `Vec` capacity including spare capacity, but cannot erase an older buffer left behind by a prior realloc.
-- `Password` (`Box<str>` + manual `Drop`): no `Clone` / `Display` / `Deref` / `AsRef` / `Serialize` / `Deserialize`; `new(String)` → `into_boxed_str()` with no intermediate copy; `with_password(|&str| ...)` scope access so the `&str` cannot escape the closure; redacted `Debug` output `Password([REDACTED])`; implements `Zeroize` / `Drop` / `ZeroizeOnDrop` with `zeroize()` via `self.0.as_mut().zeroize()`.
-- `NodeSeed([u8; 16])`: `PartialEq`, redacted `Debug`, `ZeroizeOnDrop`, erased via `zeroize` in `secret/seed.rs`.
+- `SecretBytes<const U: usize>` (`Zeroizing<[u8; U]>`) in `secret/bytes.rs`; `SecretBytes<32>` covers `PK`, `wrap_key`, node keys and root keys, and 16-byte node seeds use `SecretBytes<16>`. No `Debug`, no `Clone`. S10.1 `mlock` hook attaches via `as_bytes()` with no platform dependency in core.
+- `SecretBuf` (`Zeroizing<Vec<u8>>`) in `secret/buf.rs`: `with_capacity(n)` allocates once; `append` returns `Err` rather than reallocating. `zeroize` 1.9.x erases the full `Vec` capacity including spare capacity, but cannot erase an older buffer left behind by a prior realloc.
+- `SecretStr` (`Box<str>` + manual `Drop`) in `secret/str.rs`: no `Clone` / `Display` / `Deref` / `AsRef` / `Serialize` / `Deserialize`; `new(String)` → `into_boxed_str()` with no intermediate copy; `with_password(|&str| ...)` scope access so the `&str` cannot escape the closure; redacted `Debug` output `SecretStr([REDACTED])`; implements `Zeroize` / `Drop` / `ZeroizeOnDrop` with `zeroize()` via `self.0.as_mut().zeroize()`.
 
 ## 7. Current state
 

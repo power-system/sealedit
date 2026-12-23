@@ -1,18 +1,23 @@
-use sealedit_core::secret::password::Password;
-use sealedit_core::secret::{SecretBuf, SecretBytes32};
+use sealedit_core::secret::{SecretBuf, SecretBytes, SecretStr};
 
 #[test]
-fn secret_bytes32_roundtrip() {
-    let key = SecretBytes32::new([7u8; 32]);
+fn secret_bytes_32_roundtrip() {
+    let key = SecretBytes::<32>::new([7u8; 32]);
     assert_eq!(key.as_bytes(), &[7u8; 32]);
 }
 
 #[test]
+fn secret_bytes_supports_other_lengths() {
+    let bytes = SecretBytes::<16>::new([9u8; 16]);
+    assert_eq!(bytes.as_bytes(), &[9u8; 16]);
+}
+
+#[test]
 fn with_password_scope_and_redacted_debug() {
-    let password = Password::new("hunter2".to_owned());
-    password.with_password(|s| assert_eq!(s, "hunter2"));
-    let debug = format!("{:?}", password);
-    assert_eq!(debug, "Password([REDACTED])");
+    let secret = SecretStr::new("hunter2".to_owned());
+    secret.with_password(|s| assert_eq!(s, "hunter2"));
+    let debug = format!("{:?}", secret);
+    assert_eq!(debug, "SecretStr([REDACTED])");
     assert!(!debug.contains("hunter2"));
     assert!(!debug.contains("::"));
     assert!(!debug.contains('<'));

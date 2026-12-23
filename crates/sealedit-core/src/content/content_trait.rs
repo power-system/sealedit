@@ -2,7 +2,7 @@
 
 use crate::error::Result;
 use crate::secret::SecretBuf;
-use crate::secret::key::NodeKey;
+use crate::secret::SecretBytes;
 
 /// One content AEAD algorithm from its header id and lengths to encryption and
 /// decryption.
@@ -47,8 +47,13 @@ pub trait ContentAead {
     /// `nonce` must be `nonce_len()` bytes; a length mismatch is rejected as
     /// [`crate::error::Error::AuthFailed`]. Returns
     /// `ciphertext || tag(tag_len())`.
-    fn encrypt(&self, key: &NodeKey, nonce: &[u8], aad: &[u8], plaintext: &[u8])
-    -> Result<Vec<u8>>;
+    fn encrypt(
+        &self,
+        key: &SecretBytes<32>,
+        nonce: &[u8],
+        aad: &[u8],
+        plaintext: &[u8],
+    ) -> Result<Vec<u8>>;
 
     /// Decrypt `ciphertext || tag(tag_len())` under `key`, `nonce` and `aad`.
     ///
@@ -60,7 +65,7 @@ pub trait ContentAead {
     /// `SecretBuf` so it is erased when dropped.
     fn decrypt(
         &self,
-        key: &NodeKey,
+        key: &SecretBytes<32>,
         nonce: &[u8],
         aad: &[u8],
         ciphertext: &[u8],

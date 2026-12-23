@@ -1,19 +1,17 @@
-use sealedit_core::secret::key::{NodeKey, RootKey};
-use sealedit_core::secret::seed::NodeSeed;
+use sealedit_core::secret::SecretBytes;
 use sealedit_core::slot::argon2::Argon2Params;
 use sealedit_core::types::{MAX_NODE_DEPTH, MAX_PLAINTEXT_BYTES};
 
 #[test]
-fn node_seed_partial_eq_is_usable() {
-    assert_eq!(NodeSeed::new([1u8; 16]), NodeSeed::new([1u8; 16]));
-    assert_ne!(NodeSeed::new([1u8; 16]), NodeSeed::new([2u8; 16]));
+fn node_seed_is_secret_bytes_16() {
+    let seed = SecretBytes::<16>::new([1u8; 16]);
+    assert_eq!(seed.as_bytes(), &[1u8; 16]);
 }
 
 #[test]
-fn root_key_is_node_key() {
-    // A type alias, not a second struct: no conversion, no extra wrapper.
-    let root = RootKey::new([7u8; 32]);
-    let node: NodeKey = root;
+fn root_and_node_keys_use_secret_bytes_32() {
+    let root: SecretBytes<32> = SecretBytes::new([7u8; 32]);
+    let node: SecretBytes<32> = root;
     assert_eq!(node.as_bytes(), &[7u8; 32]);
 }
 

@@ -3,21 +3,20 @@
 use argon2::{Algorithm, Argon2, Params, Version};
 
 use crate::error::{Error, Result};
-use crate::secret::SecretBytes32;
-use crate::secret::password::Password;
+use crate::secret::{SecretBytes, SecretStr};
 use crate::slot::argon2::Argon2Params;
 
 /// Derive the 32-byte password key (`PK`) with Argon2id v19.
 pub fn derive_password_key(
-    password: &Password,
+    password: &SecretStr,
     salt: &[u8; 16],
     params: Argon2Params,
-) -> Result<SecretBytes32> {
+) -> Result<SecretBytes<32>> {
     let argon2_params = Params::new(params.m_cost, params.t_cost, params.p_cost, Some(32))
         .map_err(Error::UnsupportedArgon2Params)?;
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, argon2_params);
 
-    let mut pk = SecretBytes32::zeroed();
+    let mut pk = SecretBytes::<32>::zeroed();
     password
         .with_password(|pwd| argon2.hash_password_into(pwd.as_bytes(), salt, pk.as_mut_bytes()))
         .map_err(Error::KdfFailed)?;
@@ -29,16 +28,15 @@ pub fn derive_password_key(
 mod tests {
     use super::derive_password_key;
     use crate::error::Error;
-    use crate::secret::SecretBytes32;
-    use crate::secret::password::Password;
+    use crate::secret::{SecretBytes, SecretStr};
     use crate::slot::argon2::Argon2Params;
 
     #[test]
     fn derives_pk_with_default_params() {
-        let password = Password::new("correct horse battery staple".to_owned());
+        let password = SecretStr::new("correct horse battery staple".to_owned());
         let salt = [0x11u8; 16];
 
-        let pk: SecretBytes32 =
+        let pk: SecretBytes<32> =
             derive_password_key(&password, &salt, Argon2Params::default()).expect("derive PK");
 
         assert_ne!(pk.as_bytes(), &[0u8; 32]);
@@ -46,7 +44,7 @@ mod tests {
 
     #[test]
     fn derivation_is_deterministic_and_salt_bound() {
-        let password = Password::new("correct horse battery staple".to_owned());
+        let password = SecretStr::new("correct horse battery staple".to_owned());
         let params = Argon2Params {
             m_cost: 64,
             t_cost: 1,
@@ -63,7 +61,7 @@ mod tests {
 
     #[test]
     fn rejects_unsupported_params() {
-        let password = Password::new("correct horse battery staple".to_owned());
+        let password = SecretStr::new("correct horse battery staple".to_owned());
         let salt = [0x11u8; 16];
         let invalid = [
             Argon2Params {

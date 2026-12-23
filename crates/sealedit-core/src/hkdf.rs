@@ -4,9 +4,7 @@
 use hkdf::Hkdf;
 use sha2::Sha256;
 
-use crate::secret::SecretBytes32;
-use crate::secret::key::NodeKey;
-use crate::secret::seed::NodeSeed;
+use crate::secret::SecretBytes;
 
 const WRAP_KEY_INFO: &[u8] = b"sealedit-wrap-key-v1";
 const NODE_KEY_INFO: &[u8] = b"sealedit-node-key-v1";
@@ -15,12 +13,16 @@ const NODE_KEY_INFO: &[u8] = b"sealedit-node-key-v1";
 ///
 /// `wrap_key = HKDF(PK, salt = slot.salt || slot_type,
 /// info = "sealedit-wrap-key-v1")`, bound to a single slot.
-pub fn derive_wrap_key(pk: &SecretBytes32, slot_salt: &[u8; 16], slot_type: u8) -> SecretBytes32 {
+pub fn derive_wrap_key(
+    pk: &SecretBytes<32>,
+    slot_salt: &[u8; 16],
+    slot_type: u8,
+) -> SecretBytes<32> {
     let mut salt = [0u8; 17];
     salt[..16].copy_from_slice(slot_salt);
     salt[16] = slot_type;
 
-    let mut wrap_key = SecretBytes32::zeroed();
+    let mut wrap_key = SecretBytes::<32>::zeroed();
     derive(pk.as_bytes(), &salt, WRAP_KEY_INFO, wrap_key.as_mut_bytes());
     wrap_key
 }
@@ -29,8 +31,8 @@ pub fn derive_wrap_key(pk: &SecretBytes32, slot_salt: &[u8; 16], slot_type: u8) 
 ///
 /// `node_key = HKDF(parent_key, salt = seed,
 /// info = "sealedit-node-key-v1")`.
-pub fn derive_node_key(parent_key: &NodeKey, seed: &NodeSeed) -> NodeKey {
-    let mut node_key = SecretBytes32::zeroed();
+pub fn derive_node_key(parent_key: &SecretBytes<32>, seed: &SecretBytes<16>) -> SecretBytes<32> {
+    let mut node_key = SecretBytes::<32>::zeroed();
     derive(
         parent_key.as_bytes(),
         seed.as_bytes(),
@@ -49,9 +51,7 @@ fn derive(ikm: &[u8; 32], salt: &[u8], info: &[u8], out: &mut [u8; 32]) {
 #[cfg(test)]
 mod tests {
     use super::{derive_node_key, derive_wrap_key};
-    use crate::secret::SecretBytes32;
-    use crate::secret::key::NodeKey;
-    use crate::secret::seed::NodeSeed;
+    use crate::secret::SecretBytes;
 
     // Expected values computed independently with OpenSSL `kdf HKDF`
     // (HKDF-SHA256, 32-byte output) from the frozen FORMAT.md section 4 formula.
@@ -69,10 +69,10 @@ mod tests {
 
     #[test]
     fn wrap_key_matches_frozen_vector_and_is_secret_bytes32() {
-        let pk = SecretBytes32::new([0x11u8; 32]);
+        let pk = SecretBytes::<32>::new([0x11u8; 32]);
         let salt = [0x22u8; 16];
 
-        let wrap_key: SecretBytes32 = derive_wrap_key(&pk, &salt, 0x01);
+        let wrap_key: SecretBytes<32> = derive_wrap_key(&pk, &salt, 0x01);
 
         assert_eq!(wrap_key.as_bytes(), &WRAP_KEY_VECTOR);
         assert_eq!(wrap_key.as_bytes().len(), 32);
@@ -80,7 +80,7 @@ mod tests {
 
     #[test]
     fn same_pk_with_different_slot_salt_yields_different_wrap_key() {
-        let pk = SecretBytes32::new([0x11u8; 32]);
+        let pk = SecretBytes::<32>::new([0x11u8; 32]);
         let salt_a = [0x22u8; 16];
         let salt_b = [0x23u8; 16];
 
@@ -92,7 +92,7 @@ mod tests {
 
     #[test]
     fn wrap_key_binds_slot_type() {
-        let pk = SecretBytes32::new([0x11u8; 32]);
+        let pk = SecretBytes::<32>::new([0x11u8; 32]);
         let salt = [0x22u8; 16];
 
         let slot_a = derive_wrap_key(&pk, &salt, 0x01);
@@ -103,7 +103,7 @@ mod tests {
 
     #[test]
     fn wrap_key_is_deterministic() {
-        let pk = SecretBytes32::new([0x11u8; 32]);
+        let pk = SecretBytes::<32>::new([0x11u8; 32]);
         let salt = [0x22u8; 16];
 
         let first = derive_wrap_key(&pk, &salt, 0x01);
@@ -114,10 +114,10 @@ mod tests {
 
     #[test]
     fn node_key_matches_frozen_vector_and_is_node_key() {
-        let parent = NodeKey::new([0x33u8; 32]);
-        let seed = NodeSeed::new([0x44u8; 16]);
+        let parent = SecretBytes::<32>::new([0x33u8; 32]);
+        let seed = SecretBytes::<16>::new([0x44u8; 16]);
 
-        let node_key: NodeKey = derive_node_key(&parent, &seed);
+        let node_key: SecretBytes<32> = derive_node_key(&parent, &seed);
 
         assert_eq!(node_key.as_bytes(), &NODE_KEY_VECTOR);
         assert_eq!(node_key.as_bytes().len(), 32);
@@ -125,20 +125,20 @@ mod tests {
 
     #[test]
     fn node_key_binds_seed() {
-        let parent = NodeKey::new([0x33u8; 32]);
+        let parent = SecretBytes::<32>::new([0x33u8; 32]);
 
-        let seed_a = derive_node_key(&parent, &NodeSeed::new([0x44u8; 16]));
-        let seed_b = derive_node_key(&parent, &NodeSeed::new([0x45u8; 16]));
+        let seed_a = derive_node_key(&parent, &SecretBytes::<16>::new([0x44u8; 16]));
+        let seed_b = derive_node_key(&parent, &SecretBytes::<16>::new([0x45u8; 16]));
 
         assert_ne!(seed_a.as_bytes(), seed_b.as_bytes());
     }
 
     #[test]
     fn node_key_binds_parent_key() {
-        let seed = NodeSeed::new([0x44u8; 16]);
+        let seed = SecretBytes::<16>::new([0x44u8; 16]);
 
-        let from_a = derive_node_key(&NodeKey::new([0x33u8; 32]), &seed);
-        let from_b = derive_node_key(&NodeKey::new([0x34u8; 32]), &seed);
+        let from_a = derive_node_key(&SecretBytes::<32>::new([0x33u8; 32]), &seed);
+        let from_b = derive_node_key(&SecretBytes::<32>::new([0x34u8; 32]), &seed);
 
         assert_ne!(from_a.as_bytes(), from_b.as_bytes());
     }

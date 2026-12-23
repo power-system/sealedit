@@ -3,10 +3,10 @@ use super::xchacha20::{AEAD_XCHACHA20_POLY1305_ID, XChaCha20Poly1305Aead};
 use super::{ContentAead, aead_from_id};
 use crate::error::Error;
 use crate::header::HEADER_PREFIX_LEN;
-use crate::secret::key::NodeKey;
+use crate::secret::SecretBytes;
 
-fn test_key(byte: u8) -> NodeKey {
-    NodeKey::new([byte; 32])
+fn test_key(byte: u8) -> SecretBytes<32> {
+    SecretBytes::<32>::new([byte; 32])
 }
 
 fn xchacha() -> impl ContentAead {

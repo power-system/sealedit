@@ -2,7 +2,7 @@
 
 use crate::error::{Error, Result};
 use crate::secret::SecretBuf;
-use crate::secret::key::NodeKey;
+use crate::secret::SecretBytes;
 
 use super::{Aes256GcmSivAead, ContentAead, XChaCha20Poly1305Aead};
 
@@ -41,7 +41,7 @@ macro_rules! registry_aead {
 
             fn encrypt(
                 &self,
-                key: &NodeKey,
+                key: &SecretBytes<32>,
                 nonce: &[u8],
                 aad: &[u8],
                 plaintext: &[u8],
@@ -53,7 +53,7 @@ macro_rules! registry_aead {
 
             fn decrypt(
                 &self,
-                key: &NodeKey,
+                key: &SecretBytes<32>,
                 nonce: &[u8],
                 aad: &[u8],
                 ciphertext: &[u8],

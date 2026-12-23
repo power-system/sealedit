@@ -1,14 +1,12 @@
 //! v1 Argon2 password slot.
 //!
 //! Complete slot flow:
-//! `password -> Argon2id(PK) -> HKDF(wrap_key) -> XChaCha20-Poly1305 -> RootKey`.
+//! `password -> Argon2id(PK) -> HKDF(wrap_key) -> XChaCha20-Poly1305 -> SecretBytes<32>`.
 
 use crate::error::{Error, Result};
 use crate::hkdf::derive_wrap_key;
 use crate::kdf::derive_password_key;
-use crate::secret::SecretBytes32;
-use crate::secret::key::RootKey;
-use crate::secret::password::Password;
+use crate::secret::{SecretBytes, SecretStr};
 use crate::slot::Slot;
 use crate::xchacha::{decrypt_xchacha20_poly1305, encrypt_xchacha20_poly1305};
 
@@ -89,13 +87,13 @@ impl Argon2SlotAad {
 
 /// Complete v1 Argon2id password slot.
 pub struct Argon2Slot {
-    password: Password,
+    password: SecretStr,
     aad: Argon2SlotAad,
 }
 
 impl Argon2Slot {
     /// Build a slot from a password and its frozen v1 AAD metadata.
-    pub fn new(password: Password, aad: Argon2SlotAad) -> Self {
+    pub fn new(password: SecretStr, aad: Argon2SlotAad) -> Self {
         Self { password, aad }
     }
 
@@ -109,7 +107,7 @@ impl Argon2Slot {
         self.aad
     }
 
-    fn derive_wrap_key(&self) -> Result<SecretBytes32> {
+    fn derive_wrap_key(&self) -> Result<SecretBytes<32>> {
         let pk = derive_password_key(&self.password, &self.aad.salt, self.aad.params)?;
         Ok(derive_wrap_key(&pk, &self.aad.salt, self.aad.slot_type))
     }
@@ -124,7 +122,7 @@ impl Slot for Argon2Slot {
         ARGON2_WRAPPED_ROOT_KEY_LEN
     }
 
-    fn wrap_root_key(&self, root_key: &RootKey) -> Result<Vec<u8>> {
+    fn wrap_root_key(&self, root_key: &SecretBytes<32>) -> Result<Vec<u8>> {
         if self.aad.algo_id != SLOT_ALGO_XCHACHA20_POLY1305_ID {
             return Err(Error::UnsupportedAead(self.aad.algo_id));
         }
@@ -139,7 +137,7 @@ impl Slot for Argon2Slot {
         )
     }
 
-    fn unwrap_root_key(&self, wrapped_root_key: &[u8]) -> Result<RootKey> {
+    fn unwrap_root_key(&self, wrapped_root_key: &[u8]) -> Result<SecretBytes<32>> {
         if wrapped_root_key.len() != ARGON2_WRAPPED_ROOT_KEY_LEN {
             return Err(Error::InvalidWrappedLen(wrapped_root_key.len()));
         }
@@ -158,7 +156,7 @@ impl Slot for Argon2Slot {
             return Err(Error::AuthFailed);
         }
 
-        let mut root_key = SecretBytes32::zeroed();
+        let mut root_key = SecretBytes::<32>::zeroed();
         root_key
             .as_mut_bytes()
             .copy_from_slice(plaintext.as_slice());
@@ -173,9 +171,7 @@ mod tests {
         SLOT_ALGO_XCHACHA20_POLY1305_ID,
     };
     use crate::error::Error;
-    use crate::secret::SecretBytes32;
-    use crate::secret::key::RootKey;
-    use crate::secret::password::Password;
+    use crate::secret::{SecretBytes, SecretStr};
     use crate::slot::{unwrap_root_key, wrap_root_key};
 
     fn test_aad() -> Argon2SlotAad {
@@ -200,12 +196,12 @@ mod tests {
         Argon2Slot::new(test_password(), test_aad())
     }
 
-    fn test_password() -> Password {
-        Password::new("correct horse battery staple".to_owned())
+    fn test_password() -> SecretStr {
+        SecretStr::new("correct horse battery staple".to_owned())
     }
 
-    fn test_root_key() -> RootKey {
-        SecretBytes32::new([0x22; 32])
+    fn test_root_key() -> SecretBytes<32> {
+        SecretBytes::<32>::new([0x22; 32])
     }
 
     fn assert_auth_failed(slot: &Argon2Slot, wrapped: &[u8], label: &str) {
@@ -374,7 +370,7 @@ mod tests {
             assert_auth_failed(&slot, &tampered, &format!("wrapped[{i}]"));
         }
 
-        let wrong_password = Password::new("wrong password".to_owned());
+        let wrong_password = SecretStr::new("wrong password".to_owned());
         let wrong_slot = Argon2Slot::new(wrong_password, test_aad());
         assert_auth_failed(&wrong_slot, &wrapped, "wrong password");
     }
