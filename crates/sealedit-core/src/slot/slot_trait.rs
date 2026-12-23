@@ -4,12 +4,12 @@ use crate::error::Result;
 use crate::secret::SecretBuf;
 
 /// One complete keystore slot scheme from its encoded slot bytes and
-/// credentials to `SecretBytes<Self::KEY_LEN>`.
+/// credentials to an unwrapped key of `key_len()` bytes.
 ///
 /// Implementations own the whole process for their slot kind. For the v1
 /// Argon2 password slot that is `Argon2id -> PK -> HKDF wrap_key ->
-/// XChaCha20-Poly1305 -> SecretBytes<32>`. Future RSA/ECC/KEM slots implement
-/// this same trait in their own files.
+/// XChaCha20-Poly1305 -> SecretBuf`. Future RSA/ECC/KEM slots implement this
+/// same trait in their own files.
 pub trait Slot {
     /// Slot wrapping algorithm id byte stored in the slot and bound into AAD.
     const ALGO_ID: u8;
@@ -23,20 +23,36 @@ pub trait Slot {
     /// Expected byte length of the wrapped key encoding.
     const WRAPPED_LEN: usize;
 
-    /// Canonical fixed-length encoded slot bytes for this scheme.
-    type SlotBytes;
+    /// Slot wrapping algorithm id for this slot.
+    fn algo_id(&self) -> u8 {
+        Self::ALGO_ID
+    }
 
-    /// Unwrapped secret key type for this scheme.
-    type Key;
+    /// Canonical encoded slot length in bytes for this slot.
+    fn slot_len(&self) -> usize {
+        Self::SLOT_LEN
+    }
+
+    /// Length of the unwrapped secret key in bytes for this slot.
+    fn key_len(&self) -> usize {
+        Self::KEY_LEN
+    }
+
+    /// Expected byte length of the wrapped key encoding for this slot.
+    fn wrapped_len(&self) -> usize {
+        Self::WRAPPED_LEN
+    }
 
     /// Parse and validate a slot from its canonical encoding.
     fn from_bytes(bytes: &[u8]) -> Result<Self>
     where
         Self: Sized;
 
-    /// Encode the slot to its canonical fixed-length representation.
-    fn to_bytes(&self) -> Self::SlotBytes;
+    /// Encode the slot to its canonical representation.
+    fn to_bytes(&self) -> Vec<u8>;
 
     /// Unwrap the secret key using the caller-supplied credential bytes.
-    fn unwrap(&self, key: SecretBuf) -> Result<Self::Key>;
+    ///
+    /// The returned buffer is `key_len()` bytes long and erased when dropped.
+    fn unwrap(&self, key: SecretBuf) -> Result<SecretBuf>;
 }

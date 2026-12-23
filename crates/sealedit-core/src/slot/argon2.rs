@@ -142,8 +142,9 @@ impl Slot for Argon2Slot {
     const KEY_LEN: usize = ARGON2_KEY_LEN;
     const WRAPPED_LEN: usize = ARGON2_WRAPPED_LEN;
 
-    type SlotBytes = [u8; ARGON2_SLOT_LEN];
-    type Key = SecretBytes<ARGON2_KEY_LEN>;
+    fn algo_id(&self) -> u8 {
+        self.aad.algo_id
+    }
 
     fn from_bytes(bytes: &[u8]) -> Result<Self> {
         if bytes.len() != Self::SLOT_LEN {
@@ -181,7 +182,7 @@ impl Slot for Argon2Slot {
         })
     }
 
-    fn to_bytes(&self) -> Self::SlotBytes {
+    fn to_bytes(&self) -> Vec<u8> {
         let mut bytes = [0u8; ARGON2_SLOT_LEN];
         bytes[0] = self.aad.slot_type;
         bytes[1..17].copy_from_slice(&self.aad.salt);
@@ -192,10 +193,10 @@ impl Slot for Argon2Slot {
         bytes[53] = self.aad.algo_id;
         bytes[54..56].copy_from_slice(&(ARGON2_WRAPPED_LEN as u16).to_be_bytes());
         bytes[56..].copy_from_slice(&self.wrapped);
-        bytes
+        bytes.to_vec()
     }
 
-    fn unwrap(&self, key: SecretBuf) -> Result<Self::Key> {
+    fn unwrap(&self, key: SecretBuf) -> Result<SecretBuf> {
         let derived_wrap_key =
             Self::derive_slot_wrap_key(&key, &self.aad).map_err(|_| Error::AuthFailed)?;
         let aad = self.aad.to_bytes();
@@ -211,11 +212,7 @@ impl Slot for Argon2Slot {
             return Err(Error::AuthFailed);
         }
 
-        let mut root_key = SecretBytes::<ARGON2_KEY_LEN>::zeroed();
-        root_key
-            .as_mut_bytes()
-            .copy_from_slice(plaintext.as_slice());
-        Ok(root_key)
+        Ok(plaintext)
     }
 }
 
@@ -328,8 +325,8 @@ mod tests {
         assert_eq!(parsed.to_bytes(), bytes);
 
         let recovered = parsed.unwrap(test_password()).expect("unwrap root key");
-        assert_eq!(recovered.as_bytes(), root_key.as_bytes());
-        assert_eq!(recovered.as_bytes().len(), ARGON2_KEY_LEN);
+        assert_eq!(recovered.as_slice(), root_key.as_bytes());
+        assert_eq!(recovered.len(), ARGON2_KEY_LEN);
     }
 
     #[test]
@@ -371,7 +368,7 @@ mod tests {
         let bytes = test_slot().to_bytes();
 
         for len in [0u16, 1, 47, 49, 64, u16::MAX] {
-            let mut tampered = bytes;
+            let mut tampered = bytes.clone();
             tampered[54..56].copy_from_slice(&len.to_be_bytes());
             let err = match Argon2Slot::from_bytes(&tampered) {
                 Ok(_) => panic!("wrapped_len={len} must be rejected"),
@@ -394,23 +391,23 @@ mod tests {
             ("t_cost", 24),
             ("p_cost", 28),
         ] {
-            let mut tampered = bytes;
+            let mut tampered = bytes.clone();
             tampered[offset] ^= 0x01;
             assert_auth_failed_bytes(&tampered, label);
         }
 
         for i in 29..53 {
-            let mut tampered = bytes;
+            let mut tampered = bytes.clone();
             tampered[i] ^= 0x01;
             assert_auth_failed_bytes(&tampered, &format!("nonce[{}]", i - 29));
         }
         for i in 1..17 {
-            let mut tampered = bytes;
+            let mut tampered = bytes.clone();
             tampered[i] ^= 0x01;
             assert_auth_failed_bytes(&tampered, &format!("salt[{}]", i - 1));
         }
         for algo_id in [0x00, 0x02, 0x03, 0xff] {
-            let mut tampered = bytes;
+            let mut tampered = bytes.clone();
             tampered[53] = algo_id;
             assert_auth_failed_bytes(&tampered, &format!("algo_id={algo_id}"));
         }
@@ -421,7 +418,7 @@ mod tests {
         let bytes = test_slot().to_bytes();
 
         for i in 56..104 {
-            let mut tampered = bytes;
+            let mut tampered = bytes.clone();
             tampered[i] ^= 0x80;
             assert_auth_failed_bytes(&tampered, &format!("wrapped[{}]", i - 56));
         }
