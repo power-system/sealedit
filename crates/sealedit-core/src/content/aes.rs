@@ -1,0 +1,86 @@
+//! AES-256-GCM-SIV content AEAD placeholder (`aead_id = 0x02`).
+
+use crate::error::{Error, Result};
+use crate::secret::SecretBuf;
+use crate::secret::key::NodeKey;
+
+use super::AEAD_AES256_GCM_SIV_ID;
+use super::content_trait::ContentAead;
+use super::validation::{validate_ciphertext_len, validate_nonce_and_aad};
+
+/// AES-256-GCM-SIV content AEAD: 12-byte nonce, 16-byte tag.
+///
+/// Reserved by the v1 format; operations are rejected as
+/// [`Error::UnsupportedAead`] until a backend is implemented.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Aes256GcmSivAead;
+
+impl ContentAead for Aes256GcmSivAead {
+    fn id(&self) -> u8 {
+        AEAD_AES256_GCM_SIV_ID
+    }
+
+    fn nonce_len(&self) -> usize {
+        12
+    }
+
+    fn tag_len(&self) -> usize {
+        16
+    }
+
+    fn encrypt(
+        &self,
+        _key: &NodeKey,
+        nonce: &[u8],
+        aad: &[u8],
+        _plaintext: &[u8],
+    ) -> Result<Vec<u8>> {
+        validate_nonce_and_aad(self, nonce, aad)?;
+        Err(Error::UnsupportedAead(self.id()))
+    }
+
+    fn decrypt(
+        &self,
+        _key: &NodeKey,
+        nonce: &[u8],
+        aad: &[u8],
+        ciphertext: &[u8],
+    ) -> Result<SecretBuf> {
+        validate_nonce_and_aad(self, nonce, aad)?;
+        validate_ciphertext_len(self, ciphertext)?;
+        Err(Error::UnsupportedAead(self.id()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Aes256GcmSivAead;
+    use crate::content::{AEAD_AES256_GCM_SIV_ID, ContentAead};
+    use crate::error::Error;
+    use crate::secret::key::NodeKey;
+
+    #[test]
+    fn backend_reports_unsupported_without_panicking() {
+        let aead = Aes256GcmSivAead;
+        let key = NodeKey::new([0x11; 32]);
+        let nonce = aead.random_nonce();
+        let aad = vec![0u8; aead.header_len()];
+
+        let err = aead
+            .encrypt(&key, &nonce, &aad, b"plaintext")
+            .expect_err("aes encryption must be unsupported");
+        assert!(matches!(
+            err,
+            Error::UnsupportedAead(AEAD_AES256_GCM_SIV_ID)
+        ));
+
+        let err = match aead.decrypt(&key, &nonce, &aad, &[0u8; 16]) {
+            Ok(_) => panic!("aes decryption must be unsupported"),
+            Err(err) => err,
+        };
+        assert!(matches!(
+            err,
+            Error::UnsupportedAead(AEAD_AES256_GCM_SIV_ID)
+        ));
+    }
+}

@@ -150,7 +150,7 @@ mod vectors {
     ];
 }
 
-use sealedit_core::content::ContentAead;
+use sealedit_core::content::aead_from_id;
 use vectors::*;
 
 /// The §7 hex strings of FORMAT.md are machine-checked, not hand-reviewed.
@@ -195,8 +195,8 @@ fn document_vectors_match_frozen_constants() {
 #[test]
 fn header_length_and_nonce_width_follow_aead_id() {
     for header in [HEADER_V1_A, HEADER_V1_B] {
-        let aead = ContentAead::from_id(header[8]).expect("vector aead_id is supported");
-        assert_eq!(aead, ContentAead::XChaCha20Poly1305);
+        let aead = aead_from_id(header[8]).expect("vector aead_id is supported");
+        assert_eq!(aead.id(), ALGO_XCHACHA20_POLY1305);
         assert_eq!(header.len(), aead.header_len());
         assert_eq!(header.len(), 49 + aead.nonce_len());
         assert_eq!(aead.nonce_len(), 24);
@@ -213,7 +213,7 @@ fn header_length_and_nonce_width_follow_aead_id() {
 #[test]
 fn content_aad_is_the_header_byte_for_byte() {
     for aad in [CONTENT_AAD_V1_A, CONTENT_AAD_V1_B] {
-        let aead = ContentAead::from_id(aad[8]).expect("vector aead_id is supported");
+        let aead = aead_from_id(aad[8]).expect("vector aead_id is supported");
         assert_eq!(aad.len(), aead.header_len());
     }
     assert_eq!(CONTENT_AAD_V1_A, HEADER_V1_A);
