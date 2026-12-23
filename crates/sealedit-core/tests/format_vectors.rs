@@ -151,6 +151,8 @@ mod vectors {
 }
 
 use sealedit_core::content::aead_from_id;
+use sealedit_core::error::Error;
+use sealedit_core::header::{FILE_FORMAT_VERSION, FileHeader};
 use vectors::*;
 
 /// The §7 hex strings of FORMAT.md are machine-checked, not hand-reviewed.
@@ -309,6 +311,153 @@ fn algo_id_0x03_is_a_hybrid_slot_not_a_pq_aead() {
     assert_eq!(SLOT_AAD_V1_B[56], ALGO_HYBRID_KEM_SLOT);
     assert_ne!(HEADER_V1_A[8], ALGO_HYBRID_KEM_SLOT);
     assert_ne!(HEADER_V1_B[8], ALGO_HYBRID_KEM_SLOT);
+}
+
+#[test]
+fn file_header_round_trips_frozen_vectors_byte_for_byte() {
+    for bytes in [HEADER_V1_A, HEADER_V1_B] {
+        let header = FileHeader::from_bytes(bytes).expect("parse frozen header");
+        assert_eq!(header.version(), FILE_FORMAT_VERSION);
+        assert_eq!(header.aead_id(), ALGO_XCHACHA20_POLY1305);
+        assert_eq!(header.header_len(), 73);
+        assert_eq!(header.to_bytes().as_slice(), bytes);
+    }
+
+    let a = FileHeader::from_bytes(HEADER_V1_A).expect("parse header A");
+    assert_eq!(a.generation(), 1);
+    assert_eq!(a.parent_node_seed(), &HEADER_V1_A[17..33]);
+    assert_eq!(a.leaf_node_seed(), &HEADER_V1_A[33..49]);
+    assert_eq!(a.content_nonce(), &HEADER_V1_A[49..73]);
+
+    let b = FileHeader::from_bytes(HEADER_V1_B).expect("parse header B");
+    assert_eq!(b.generation(), 0x0102_0304_0506_0708);
+
+    let rebuilt = FileHeader::new(
+        ALGO_XCHACHA20_POLY1305,
+        1,
+        [
+            0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d,
+            0x0e, 0x0f,
+        ],
+        [
+            0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d,
+            0x1e, 0x1f,
+        ],
+        HEADER_V1_A[49..73].to_vec(),
+    )
+    .expect("build header A");
+    assert_eq!(rebuilt.to_bytes().as_slice(), HEADER_V1_A);
+    assert_eq!(rebuilt, a);
+}
+
+#[test]
+fn file_header_length_follows_aead_id() {
+    let nonce = vec![0xaa; 12];
+    let header = FileHeader::new(
+        ALGO_AES256_GCM_SIV_RESERVED,
+        7,
+        [0x11; 16],
+        [0x22; 16],
+        nonce.clone(),
+    )
+    .expect("build AES header");
+
+    let bytes = header.to_bytes();
+    assert_eq!(bytes.len(), 61);
+    assert_eq!(bytes[8], ALGO_AES256_GCM_SIV_RESERVED);
+    assert_eq!(&bytes[49..], nonce.as_slice());
+
+    let parsed = FileHeader::from_bytes(&bytes).expect("parse AES header");
+    assert_eq!(parsed, header);
+    assert_eq!(parsed.header_len(), 61);
+}
+
+#[test]
+fn file_header_rejects_unsupported_version() {
+    for version in [0x00, 0x02, 0xff] {
+        let mut bytes = HEADER_V1_A.to_vec();
+        bytes[7] = version;
+
+        let err = FileHeader::from_bytes(&bytes).expect_err("version must be rejected");
+        assert!(
+            matches!(err, Error::UnsupportedVersion(rejected) if rejected == version),
+            "unexpected error for version {version:#04x}: {err:?}"
+        );
+    }
+}
+
+#[test]
+fn file_header_rejects_unsupported_aead() {
+    for id in [0x00, 0x03, 0x04, 0xff] {
+        let mut bytes = HEADER_V1_A.to_vec();
+        bytes[8] = id;
+
+        let err = FileHeader::from_bytes(&bytes).expect_err("aead_id must be rejected");
+        assert!(
+            matches!(err, Error::UnsupportedAead(rejected) if rejected == id),
+            "unexpected error for aead_id {id:#04x}: {err:?}"
+        );
+    }
+}
+
+#[test]
+fn file_header_rejects_bad_magic_and_lengths() {
+    let mut bad_magic = HEADER_V1_A.to_vec();
+    bad_magic[0] ^= 0x01;
+    assert!(matches!(
+        FileHeader::from_bytes(&bad_magic),
+        Err(Error::InvalidMagic)
+    ));
+
+    for len in [0usize, 7, 8, 48, 72] {
+        let err =
+            FileHeader::from_bytes(&HEADER_V1_A[..len]).expect_err("short header must be rejected");
+        assert!(
+            matches!(err, Error::InvalidHeaderLen { actual, .. } if actual == len),
+            "unexpected error for length {len}: {err:?}"
+        );
+    }
+
+    let mut long = HEADER_V1_A.to_vec();
+    long.push(0);
+    assert!(matches!(
+        FileHeader::from_bytes(&long),
+        Err(Error::InvalidHeaderLen {
+            expected: 73,
+            actual: 74
+        })
+    ));
+
+    let mut wrong_aead_width = HEADER_V1_A.to_vec();
+    wrong_aead_width[8] = ALGO_AES256_GCM_SIV_RESERVED;
+    assert!(matches!(
+        FileHeader::from_bytes(&wrong_aead_width),
+        Err(Error::InvalidHeaderLen {
+            expected: 61,
+            actual: 73
+        })
+    ));
+}
+
+#[test]
+fn file_header_constructor_validates_aead_and_nonce_length() {
+    assert!(matches!(
+        FileHeader::new(0x03, 1, [0u8; 16], [0u8; 16], vec![0u8; 24]),
+        Err(Error::UnsupportedAead(0x03))
+    ));
+    assert!(matches!(
+        FileHeader::new(
+            ALGO_XCHACHA20_POLY1305,
+            1,
+            [0u8; 16],
+            [0u8; 16],
+            vec![0u8; 12]
+        ),
+        Err(Error::InvalidNonceLen {
+            expected: 24,
+            actual: 12
+        })
+    ));
 }
 
 #[test]

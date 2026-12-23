@@ -1,5 +1,6 @@
 pub mod content;
 pub mod error;
+pub mod header;
 pub mod hkdf;
 pub mod kdf;
 pub mod secret;

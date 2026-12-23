@@ -8,6 +8,15 @@ pub enum Error {
     #[error("invalid wrapped root key length: {0}")]
     InvalidWrappedLen(usize),
 
+    #[error("invalid header magic")]
+    InvalidMagic,
+
+    #[error("invalid header length: expected {expected} bytes, got {actual}")]
+    InvalidHeaderLen { expected: usize, actual: usize },
+
+    #[error("invalid nonce length: expected {expected} bytes, got {actual}")]
+    InvalidNonceLen { expected: usize, actual: usize },
+
     #[error("unsupported format version: {0}")]
     UnsupportedVersion(u8),
 
