@@ -29,6 +29,12 @@ pub enum Error {
     #[error("unsupported AEAD algorithm id: {0}")]
     UnsupportedAead(u8),
 
+    #[error("unsupported slot type id: {0}")]
+    UnsupportedSlotType(u8),
+
+    #[error("slot header disagrees with keystore header or slot index")]
+    SlotHeaderMismatch,
+
     #[error("node path is missing")]
     NodePathMissing,
 
@@ -58,3 +64,20 @@ pub enum Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+#[cfg(test)]
+mod tests {
+    use super::Error;
+
+    #[test]
+    fn slot_header_errors_display_readably() {
+        assert_eq!(
+            Error::UnsupportedSlotType(0x03).to_string(),
+            "unsupported slot type id: 3"
+        );
+        assert_eq!(
+            Error::SlotHeaderMismatch.to_string(),
+            "slot header disagrees with keystore header or slot index"
+        );
+    }
+}

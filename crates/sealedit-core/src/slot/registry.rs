@@ -1,29 +1,47 @@
-//! Slot algorithm registry keyed by slot `algo_id`.
+//! Slot algorithm registry keyed by the fixed header's `slot_type`.
+//!
+//! Canonical decode pipeline:
+//! `SlotHeader::from_bytes` -> `slot_body_len(header.slot_type())` ->
+//! `RegistrySlot::from_parts(header, body)`.
 
 use crate::error::{Error, Result};
 use crate::secret::SecretBuf;
-
-use super::{Argon2Slot, Slot};
+use crate::slot::header::{SLOT_HEADER_LEN, SlotHeader};
+use crate::slot::{Argon2Slot, Slot};
 
 /// Generate the slot registry from `Variant => Backend` pairs.
 macro_rules! registry_slot {
     ($($variant:ident => $backend:ty),+ $(,)?) => {
-        /// Slot implementation selected by its `algo_id`.
+        /// Slot implementation selected by its header `slot_type`.
         pub enum RegistrySlot {
             $($variant($backend),)+
         }
 
+        /// Length of the body following the fixed header for `slot_type`.
+        ///
+        /// Unknown ids are rejected with [`Error::UnsupportedSlotType`].
+        pub fn slot_body_len(slot_type: u8) -> Result<usize> {
+            match slot_type {
+                $(
+                    <$backend as Slot>::SLOT_TYPE => {
+                        Ok(<$backend as Slot>::SLOT_LEN - SLOT_HEADER_LEN)
+                    }
+                )+
+                _ => Err(Error::UnsupportedSlotType(slot_type)),
+            }
+        }
+
         impl Slot for RegistrySlot {
-            // A registry value dispatches multiple slot algorithms; call the
-            // runtime accessors for the selected algorithm's values.
-            const ALGO_ID: u8 = 0;
+            // A registry value dispatches multiple slot schemes; call the
+            // runtime accessors for the selected scheme's values.
+            const SLOT_TYPE: u8 = 0;
             const SLOT_LEN: usize = 0;
             const KEY_LEN: usize = 0;
             const WRAPPED_LEN: usize = 0;
 
-            fn algo_id(&self) -> u8 {
+            fn slot_type(&self) -> u8 {
                 match self {
-                    $(Self::$variant(slot) => slot.algo_id(),)+
+                    $(Self::$variant(slot) => slot.slot_type(),)+
                 }
             }
 
@@ -45,25 +63,22 @@ macro_rules! registry_slot {
                 }
             }
 
-            fn from_bytes(bytes: &[u8]) -> Result<Self> {
-                let mut last_err = Error::UnsupportedAead(0);
-                let mut unsupported = None;
-                $(
-                    match <$backend as Slot>::from_bytes(bytes) {
-                        Ok(slot) => {
-                            let id = slot.algo_id();
-                            if id == <$backend as Slot>::ALGO_ID {
-                                return Ok(Self::$variant(slot));
-                            }
-                            unsupported = Some(id);
+            fn header(&self) -> &SlotHeader {
+                match self {
+                    $(Self::$variant(slot) => slot.header(),)+
+                }
+            }
+
+            fn from_parts(header: SlotHeader, body: &[u8]) -> Result<Self> {
+                match header.slot_type() {
+                    $(
+                        <$backend as Slot>::SLOT_TYPE => {
+                            Ok(RegistrySlot::$variant(<$backend as Slot>::from_parts(
+                                header, body,
+                            )?))
                         }
-                        Err(err) => last_err = err,
-                    }
-                )+
-                if let Some(id) = unsupported {
-                    Err(Error::UnsupportedAead(id))
-                } else {
-                    Err(last_err)
+                    )+
+                    _ => Err(Error::UnsupportedSlotType(header.slot_type())),
                 }
             }
 
@@ -79,60 +94,6 @@ macro_rules! registry_slot {
                 }
             }
         }
-
-        /// Decode a slot `algo_id` and its encoded bytes into the matching slot.
-        ///
-        /// Unknown ids are rejected with [`Error::UnsupportedAead`], never guessed.
-        pub fn slot_from_algo_id(algo_id: u8, bytes: &[u8]) -> Result<RegistrySlot> {
-            match algo_id {
-                $(
-                    <$backend as Slot>::ALGO_ID => {
-                        let slot = <$backend as Slot>::from_bytes(bytes)?;
-                        if slot.algo_id() == algo_id {
-                            Ok(RegistrySlot::$variant(slot))
-                        } else {
-                            Err(Error::UnsupportedAead(slot.algo_id()))
-                        }
-                    }
-                )+
-                _ => Err(Error::UnsupportedAead(algo_id)),
-            }
-        }
-
-        /// Decode one slot from the start of `bytes`, returning the slot and the
-        /// number of bytes consumed.
-        ///
-        /// Slot implementations own their encoded length; callers must not
-        /// assume a fixed slot width.
-        pub fn slot_from_prefix(bytes: &[u8]) -> Result<(RegistrySlot, usize)> {
-            let mut last_err = Error::UnsupportedAead(0);
-            let mut unsupported = None;
-            $(
-                let len = <$backend as Slot>::SLOT_LEN;
-                if bytes.len() >= len {
-                    match <$backend as Slot>::from_bytes(&bytes[..len]) {
-                        Ok(slot) => {
-                            let id = slot.algo_id();
-                            if id == <$backend as Slot>::ALGO_ID {
-                                return Ok((RegistrySlot::$variant(slot), len));
-                            }
-                            unsupported = Some(id);
-                        }
-                        Err(err) => last_err = err,
-                    }
-                } else {
-                    last_err = Error::InvalidSlotLen {
-                        expected: len,
-                        actual: bytes.len(),
-                    };
-                }
-            )+
-            if let Some(id) = unsupported {
-                Err(Error::UnsupportedAead(id))
-            } else {
-                Err(last_err)
-            }
-        }
     };
 }
 
@@ -142,14 +103,14 @@ registry_slot! {
 
 #[cfg(test)]
 mod tests {
-    use super::{RegistrySlot, slot_from_algo_id};
+    use super::{RegistrySlot, slot_body_len};
     use crate::error::Error;
     use crate::secret::{SecretBuf, SecretBytes};
-    use crate::slot::Slot;
     use crate::slot::argon2::{
-        ARGON2_KEY_LEN, ARGON2_SLOT_LEN, ARGON2_WRAPPED_LEN, Argon2Params, Argon2Slot,
-        Argon2SlotAad, SLOT_ALGO_XCHACHA20_POLY1305_ID,
+        ARGON2_KEY_LEN, ARGON2_SLOT_AAD_LEN, ARGON2_SLOT_BODY_LEN, ARGON2_SLOT_LEN,
+        ARGON2_SLOT_TYPE, ARGON2_WRAPPED_LEN, Argon2Params, Argon2Slot, Argon2SlotAad,
     };
+    use crate::slot::{SLOT_HEADER_LEN, Slot, SlotHeader};
 
     fn secret_buf(bytes: &[u8]) -> SecretBuf {
         let mut buf = SecretBuf::with_capacity(bytes.len());
@@ -161,9 +122,13 @@ mod tests {
         secret_buf(b"correct horse battery staple")
     }
 
+    fn test_header() -> SlotHeader {
+        SlotHeader::new(1, ARGON2_SLOT_TYPE, 0, 1)
+    }
+
     fn test_aad() -> Argon2SlotAad {
         Argon2SlotAad {
-            slot_type: 0x01,
+            header: test_header(),
             nonce: [0x50; 24],
             salt: [0x40; 16],
             params: Argon2Params {
@@ -171,7 +136,6 @@ mod tests {
                 t_cost: 2,
                 p_cost: 2,
             },
-            algo_id: SLOT_ALGO_XCHACHA20_POLY1305_ID,
         }
     }
 
@@ -188,11 +152,39 @@ mod tests {
     }
 
     #[test]
+    fn slot_body_len_matches_registered_backend() {
+        assert_eq!(
+            slot_body_len(ARGON2_SLOT_TYPE).expect("registered slot_type"),
+            ARGON2_SLOT_BODY_LEN
+        );
+        assert_eq!(ARGON2_SLOT_BODY_LEN, 102);
+    }
+
+    #[test]
+    fn slot_body_len_rejects_unknown_slot_type() {
+        for id in [0x00, 0x02, 0x03, 0xff] {
+            let err = match slot_body_len(id) {
+                Ok(_) => panic!("slot_type {id:#04x} must be rejected"),
+                Err(err) => err,
+            };
+            assert!(
+                matches!(err, Error::UnsupportedSlotType(rejected) if rejected == id),
+                "unexpected error for slot_type {id:#04x}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
     fn registry_dispatches_argon2_round_trip() {
         let bytes = test_slot_bytes();
-        let slot = RegistrySlot::from_bytes(&bytes).expect("parse registered slot");
+        let header = SlotHeader::from_bytes(&bytes).expect("decode header first");
+        let body_len = slot_body_len(header.slot_type()).expect("registered slot_type");
+        let slot =
+            RegistrySlot::from_parts(header, &bytes[SLOT_HEADER_LEN..SLOT_HEADER_LEN + body_len])
+                .expect("parse registered slot");
 
-        assert_eq!(slot.algo_id(), SLOT_ALGO_XCHACHA20_POLY1305_ID);
+        assert_eq!(slot.header(), &test_header());
+        assert_eq!(slot.slot_type(), ARGON2_SLOT_TYPE);
         assert_eq!(slot.slot_len(), ARGON2_SLOT_LEN);
         assert_eq!(slot.key_len(), ARGON2_KEY_LEN);
         assert_eq!(slot.wrapped_len(), ARGON2_WRAPPED_LEN);
@@ -204,53 +196,74 @@ mod tests {
     }
 
     #[test]
-    fn registry_from_algo_id_dispatches_and_rejects_unknown() {
+    fn registry_from_parts_dispatches_and_rejects_unknown() {
         let bytes = test_slot_bytes();
-        let slot =
-            slot_from_algo_id(SLOT_ALGO_XCHACHA20_POLY1305_ID, &bytes).expect("registered algo_id");
+        let header = SlotHeader::from_bytes(&bytes).expect("decode header first");
+        let slot = RegistrySlot::from_parts(header, &bytes[12..]).expect("registered slot_type");
         assert_eq!(slot.to_bytes(), bytes);
 
         for id in [0x00, 0x02, 0x03, 0xff] {
-            let err = match slot_from_algo_id(id, &bytes) {
-                Ok(_) => panic!("algo_id {id:#04x} must be rejected"),
+            let header = SlotHeader::new(1, id, 0, 1);
+            let err = match RegistrySlot::from_parts(header, &bytes[12..]) {
+                Ok(_) => panic!("slot_type {id:#04x} must be rejected"),
                 Err(err) => err,
             };
             assert!(
-                matches!(err, Error::UnsupportedAead(rejected) if rejected == id),
-                "unexpected error for algo_id {id:#04x}: {err:?}"
+                matches!(err, Error::UnsupportedSlotType(rejected) if rejected == id),
+                "unexpected error for slot_type {id:#04x}: {err:?}"
             );
         }
     }
 
     #[test]
-    fn registry_rejects_unknown_algo_id_and_bad_lengths() {
-        let mut bytes = test_slot_bytes();
-        for id in [0x00, 0x02, 0x03, 0xff] {
-            bytes[53] = id;
-            let err = match RegistrySlot::from_bytes(&bytes) {
-                Ok(_) => panic!("algo_id {id:#04x} must be rejected"),
-                Err(err) => err,
-            };
-            assert!(
-                matches!(err, Error::UnsupportedAead(rejected) if rejected == id),
-                "unexpected error for algo_id {id:#04x}: {err:?}"
-            );
-        }
+    fn canonical_decode_pipeline_uses_slot_body_len() {
+        let bytes = test_slot_bytes();
+        let header = SlotHeader::from_bytes(&bytes).expect("decode header first");
+        let body_len = slot_body_len(header.slot_type()).expect("registered slot_type");
+        assert_eq!(body_len + SLOT_HEADER_LEN, ARGON2_SLOT_LEN);
 
-        for len in [0usize, 1, 47, 49, 103, 105] {
-            let short = vec![0u8; len];
-            let err = match RegistrySlot::from_bytes(&short) {
-                Ok(_) => panic!("slot len={len} must be rejected"),
-                Err(err) => err,
-            };
-            assert!(
-                matches!(
-                    err,
-                    Error::InvalidSlotLen { expected, actual }
-                        if expected == ARGON2_SLOT_LEN && actual == len
-                ),
-                "unexpected error for slot len={len}: {err:?}"
-            );
-        }
+        let slot =
+            RegistrySlot::from_parts(header, &bytes[SLOT_HEADER_LEN..]).expect("decode slot");
+        assert_eq!(slot.to_bytes(), bytes);
+        assert_eq!(ARGON2_SLOT_AAD_LEN, 64);
+
+        let mut long = bytes.clone();
+        long.extend_from_slice(&[0xaa; 8]);
+        let header = SlotHeader::from_bytes(&long).expect("decode header with trailing bytes");
+        let body_len = slot_body_len(header.slot_type()).expect("registered slot_type");
+        let total_len = SLOT_HEADER_LEN + body_len;
+        let slot = RegistrySlot::from_parts(header, &long[SLOT_HEADER_LEN..total_len])
+            .expect("decode prefix");
+        assert_eq!(slot.to_bytes(), bytes);
+
+        let err = match RegistrySlot::from_parts(header, &bytes[SLOT_HEADER_LEN..100]) {
+            Ok(_) => panic!("truncated body must be rejected"),
+            Err(err) => err,
+        };
+        assert!(
+            matches!(
+                err,
+                Error::InvalidSlotLen {
+                    expected: 102,
+                    actual: 88
+                }
+            ),
+            "unexpected error for truncated body: {err:?}"
+        );
+
+        assert!(matches!(
+            SlotHeader::from_bytes(&bytes[..11]),
+            Err(Error::InvalidSlotLen {
+                expected: 12,
+                actual: 11
+            })
+        ));
+
+        let mut bad_version = bytes.clone();
+        bad_version[0] = 0x02;
+        assert!(matches!(
+            SlotHeader::from_bytes(&bad_version),
+            Err(Error::UnsupportedVersion(0x02))
+        ));
     }
 }

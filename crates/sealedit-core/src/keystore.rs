@@ -6,7 +6,7 @@
 //! Each key slot is a fixed 104-byte v1 slot (FORMAT.md section 3.2).
 
 use crate::error::{Error, Result};
-use crate::slot::{RegistrySlot, Slot, slot_from_prefix};
+use crate::slot::{RegistrySlot, SLOT_HEADER_LEN, Slot, SlotHeader, slot_body_len};
 
 /// Magic bytes for the v1 keystore header: ASCII `SEALKEY`.
 pub const KEYSTORE_HEADER_MAGIC: [u8; 7] = *b"SEALKEY";
@@ -119,6 +119,7 @@ impl Keystore {
         if slots.is_empty() {
             return Err(Error::NoSlot);
         }
+        validate_slot_headers(&header, &slots)?;
         Ok(Self { header, slots })
     }
 
@@ -140,9 +141,18 @@ impl Keystore {
         let mut remaining = slots_bytes;
         let mut slots = Vec::with_capacity(slot_count);
         for _ in 0..slot_count {
-            let (slot, consumed) = slot_from_prefix(remaining)?;
+            let header = SlotHeader::from_bytes(remaining)?;
+            let body_len = slot_body_len(header.slot_type())?;
+            let total_len = SLOT_HEADER_LEN + body_len;
+            if remaining.len() < total_len {
+                return Err(Error::InvalidSlotLen {
+                    expected: total_len,
+                    actual: remaining.len(),
+                });
+            }
+            let slot = RegistrySlot::from_parts(header, &remaining[SLOT_HEADER_LEN..total_len])?;
             slots.push(slot);
-            remaining = &remaining[consumed..];
+            remaining = &remaining[total_len..];
         }
         if !remaining.is_empty() {
             return Err(Error::InvalidSlotLen {
@@ -153,6 +163,7 @@ impl Keystore {
         if slot_count == 0 {
             return Err(Error::NoSlot);
         }
+        validate_slot_headers(&header, &slots)?;
 
         Ok(Self { header, slots })
     }
@@ -174,5 +185,118 @@ impl Keystore {
             bytes.extend_from_slice(&slot.to_bytes());
         }
         bytes
+    }
+}
+
+/// Check that every slot header mirrors the keystore header and its position.
+fn validate_slot_headers(header: &KeystoreHeader, slots: &[RegistrySlot]) -> Result<()> {
+    for (index, slot) in slots.iter().enumerate() {
+        let slot_header = slot.header();
+        if slot_header.revision() != header.revision()
+            || slot_header.slot_count() != header.slot_count()
+            || slot_header.slot_index() != index as u8
+        {
+            return Err(Error::SlotHeaderMismatch);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{KEYSTORE_HEADER_LEN, Keystore, KeystoreHeader};
+    use crate::error::Error;
+    use crate::secret::{SecretBuf, SecretBytes};
+    use crate::slot::{
+        ARGON2_SLOT_TYPE, Argon2Params, Argon2Slot, Argon2SlotAad, RegistrySlot, SlotHeader,
+    };
+
+    fn test_password() -> SecretBuf {
+        let mut buf = SecretBuf::with_capacity(28);
+        buf.append(b"correct horse battery staple")
+            .expect("test secret fits");
+        buf
+    }
+
+    fn slot_for(index: u8, count: u8, revision: u64) -> RegistrySlot {
+        let aad = Argon2SlotAad {
+            header: SlotHeader::new(revision, ARGON2_SLOT_TYPE, index, count),
+            nonce: [0x50 + index; 24],
+            salt: [0x40 + index; 16],
+            params: Argon2Params {
+                m_cost: 64,
+                t_cost: 2,
+                p_cost: 2,
+            },
+        };
+        let slot = Argon2Slot::new(
+            test_password(),
+            SecretBytes::<32>::new([0x22 + index; 32]),
+            aad,
+        )
+        .expect("create slot");
+        RegistrySlot::Argon2(slot)
+    }
+
+    #[test]
+    fn keystore_with_matching_slot_headers_round_trips() {
+        let header = KeystoreHeader::new(2, 0x0102_0304_0506_0708);
+        let slots = vec![
+            slot_for(0, 2, header.revision()),
+            slot_for(1, 2, header.revision()),
+        ];
+        let keystore = Keystore::new(header, slots).expect("build keystore");
+
+        let bytes = keystore.to_bytes();
+        assert_eq!(bytes.len(), KEYSTORE_HEADER_LEN + 2 * 114);
+        let parsed = Keystore::from_bytes(&bytes).expect("parse keystore");
+        assert_eq!(parsed.header(), &header);
+        assert_eq!(parsed.to_bytes(), bytes);
+    }
+
+    #[test]
+    fn keystore_new_rejects_slot_header_disagreement_and_reordering() {
+        let header = KeystoreHeader::new(2, 7);
+        for bad in [
+            vec![slot_for(0, 2, 7), slot_for(1, 2, 8)],
+            vec![slot_for(0, 2, 7), slot_for(1, 3, 7)],
+            vec![slot_for(0, 2, 7), slot_for(2, 2, 7)],
+            vec![slot_for(1, 2, 7), slot_for(0, 2, 7)],
+        ] {
+            assert!(matches!(
+                Keystore::new(header, bad),
+                Err(Error::SlotHeaderMismatch)
+            ));
+        }
+    }
+
+    #[test]
+    fn keystore_from_bytes_rejects_tampered_slot_header_fields() {
+        let header = KeystoreHeader::new(1, 7);
+        let keystore = Keystore::new(header, vec![slot_for(0, 1, 7)]).expect("build keystore");
+        let bytes = keystore.to_bytes();
+
+        for offset in [
+            KEYSTORE_HEADER_LEN + 1,  // revision
+            KEYSTORE_HEADER_LEN + 10, // slot_index
+            KEYSTORE_HEADER_LEN + 11, // slot_count
+        ] {
+            let mut tampered = bytes.clone();
+            tampered[offset] ^= 0x01;
+            assert!(
+                matches!(
+                    Keystore::from_bytes(&tampered),
+                    Err(Error::SlotHeaderMismatch)
+                ),
+                "tampered slot header offset {offset} must be rejected"
+            );
+        }
+
+        let mut bad_version = bytes.clone();
+        bad_version[KEYSTORE_HEADER_LEN] = 0x02;
+        assert!(matches!(
+            Keystore::from_bytes(&bad_version),
+            Err(Error::UnsupportedVersion(0x02))
+        ));
     }
 }

@@ -54,16 +54,17 @@ mod vectors {
     ];
 
     pub const SLOT_V1_A: &[u8] = &[
-        // slot_type(1)
-        0x01, // salt(16)
+        // slot header(12): version(1), revision(8, BE), slot_type(1),
+        // slot_index(1), slot_count(1)
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00, 0x02,
+        // salt(16)
         0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e,
         0x4f, // m_cost(4, BE)
         0x00, 0x01, 0x00, 0x00, // t_cost(4, BE)
         0x00, 0x00, 0x00, 0x03, // p_cost(4, BE)
         0x00, 0x00, 0x00, 0x04, // nonce(24)
         0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e,
-        0x5f, 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, // algo_id(1)
-        0x01, // wrapped_len(2, BE)
+        0x5f, 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, // wrapped_len(2, BE)
         0x00, 0x30, // wrapped_root_key(48)
         0x68, 0x69, 0x6a, 0x6b, 0x6c, 0x6d, 0x6e, 0x6f, 0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76,
         0x77, 0x78, 0x79, 0x7a, 0x7b, 0x7c, 0x7d, 0x7e, 0x7f, 0x80, 0x81, 0x82, 0x83, 0x84, 0x85,
@@ -72,16 +73,17 @@ mod vectors {
     ];
 
     pub const SLOT_V1_B: &[u8] = &[
-        // slot_type(1)
-        0x02, // salt(16)
+        // slot header(12): version(1), revision(8, BE), slot_type(1),
+        // slot_index(1), slot_count(1)
+        0x01, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x01, 0x00, 0x01,
+        // salt(16)
         0xd0, 0xd1, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda, 0xdb, 0xdc, 0xdd, 0xde,
         0xdf, // m_cost(4, BE)
         0x00, 0x02, 0x00, 0x00, // t_cost(4, BE)
         0x00, 0x00, 0x00, 0x04, // p_cost(4, BE)
         0x00, 0x00, 0x00, 0x02, // nonce(24)
         0xe0, 0xe1, 0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xeb, 0xec, 0xed, 0xee,
-        0xef, 0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, // algo_id(1)
-        0x03, // wrapped_len(2, BE)
+        0xef, 0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, // wrapped_len(2, BE)
         0x00, 0x30, // wrapped_root_key(48)
         0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a,
         0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a,
@@ -116,29 +118,29 @@ mod vectors {
     ];
 
     pub const SLOT_AAD_V1_A: &[u8] = &[
-        // slot_type(1)
-        0x01, // nonce(24)
+        // slot header(12), copied verbatim from SLOT_V1_A[0..12]
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00, 0x02,
+        // nonce(24)
         0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e,
         0x5f, 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, // salt(16)
         0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e,
         0x4f, // m_cost(4, BE)
         0x00, 0x01, 0x00, 0x00, // t_cost(4, BE)
         0x00, 0x00, 0x00, 0x03, // p_cost(4, BE)
-        0x00, 0x00, 0x00, 0x04, // algo_id(1)
-        0x01,
+        0x00, 0x00, 0x00, 0x04,
     ];
 
     pub const SLOT_AAD_V1_B: &[u8] = &[
-        // slot_type(1)
-        0x02, // nonce(24)
+        // slot header(12), copied verbatim from SLOT_V1_B[0..12]
+        0x01, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x01, 0x00, 0x01,
+        // nonce(24)
         0xe0, 0xe1, 0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xeb, 0xec, 0xed, 0xee,
         0xef, 0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, // salt(16)
         0xd0, 0xd1, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda, 0xdb, 0xdc, 0xdd, 0xde,
         0xdf, // m_cost(4, BE)
         0x00, 0x02, 0x00, 0x00, // t_cost(4, BE)
         0x00, 0x00, 0x00, 0x04, // p_cost(4, BE)
-        0x00, 0x00, 0x00, 0x02, // algo_id(1)
-        0x03,
+        0x00, 0x00, 0x00, 0x02,
     ];
 }
 
@@ -148,8 +150,26 @@ use sealedit_core::header::{FILE_FORMAT_VERSION, FileHeader, HEADER_PREFIX_LEN};
 use sealedit_core::keystore::{
     KEYSTORE_FORMAT_VERSION, KEYSTORE_HEADER_LEN, Keystore, KeystoreHeader,
 };
-use sealedit_core::slot::{Argon2Slot, RegistrySlot, Slot};
+use sealedit_core::slot::{
+    ARGON2_SLOT_AAD_LEN, ARGON2_SLOT_BODY_LEN, ARGON2_SLOT_LEN, ARGON2_SLOT_TYPE, Argon2Slot,
+    RegistrySlot, SLOT_HEADER_LEN, Slot, SlotHeader, slot_body_len,
+};
 use vectors::*;
+
+fn decode_argon2_slot(bytes: &[u8]) -> Argon2Slot {
+    let header = SlotHeader::from_bytes(bytes).expect("slot header");
+    assert_eq!(header.slot_type(), ARGON2_SLOT_TYPE);
+    let body_len = slot_body_len(header.slot_type()).expect("registered slot_type");
+    assert_eq!(bytes.len(), SLOT_HEADER_LEN + body_len);
+    Argon2Slot::from_parts(header, &bytes[SLOT_HEADER_LEN..]).expect("parse frozen slot")
+}
+
+fn decode_registry_slot(bytes: &[u8]) -> RegistrySlot {
+    let header = SlotHeader::from_bytes(bytes).expect("slot header");
+    let body_len = slot_body_len(header.slot_type()).expect("registered slot_type");
+    assert_eq!(bytes.len(), SLOT_HEADER_LEN + body_len);
+    RegistrySlot::from_parts(header, &bytes[SLOT_HEADER_LEN..]).expect("parse registered slot")
+}
 
 /// The §7 hex strings of FORMAT.md are machine-checked, not hand-reviewed.
 const FORMAT_DOC: &str = include_str!("../../../docs/FORMAT.md");
@@ -236,50 +256,52 @@ fn keystore_header_layout_is_17_bytes() {
 }
 
 #[test]
-fn slot_layout_is_104_bytes() {
+fn slot_layout_is_114_bytes() {
     for slot in [SLOT_V1_A, SLOT_V1_B] {
-        assert_eq!(slot.len(), 104);
-        assert_eq!(slot[29..53].len(), 24);
-        assert_eq!(&slot[54..56], &48u16.to_be_bytes());
-        assert_eq!(slot[56..104].len(), 48);
+        assert_eq!(slot.len(), 114);
+        assert_eq!(slot[0], 0x01);
+        assert_eq!(slot[9], ALGO_XCHACHA20_POLY1305);
+        assert_eq!(&slot[40..64].len(), &24);
+        assert_eq!(&slot[64..66], &48u16.to_be_bytes());
+        assert_eq!(slot[66..114].len(), 48);
     }
-    assert_eq!(SLOT_V1_A[0], 0x01);
-    assert_eq!(&SLOT_V1_A[1..17], &SLOT_AAD_V1_A[25..41]);
-    assert_eq!(&SLOT_V1_A[17..21], &65536u32.to_be_bytes());
-    assert_eq!(&SLOT_V1_A[21..25], &3u32.to_be_bytes());
-    assert_eq!(&SLOT_V1_A[25..29], &4u32.to_be_bytes());
-    assert_eq!(&SLOT_V1_A[29..53], &SLOT_AAD_V1_A[1..25]);
-    assert_eq!(SLOT_V1_A[53], SLOT_AAD_V1_A[53]);
-    assert_eq!(SLOT_V1_A[53], ALGO_XCHACHA20_POLY1305);
+    assert_eq!(&SLOT_V1_A[0..12], &SLOT_AAD_V1_A[0..12]);
+    assert_eq!(SLOT_V1_A[1..9], 1u64.to_be_bytes());
+    assert_eq!(SLOT_V1_A[10], 0);
+    assert_eq!(SLOT_V1_A[11], 2);
+    assert_eq!(&SLOT_V1_A[12..28], &SLOT_AAD_V1_A[36..52]);
+    assert_eq!(&SLOT_V1_A[28..32], &65536u32.to_be_bytes());
+    assert_eq!(&SLOT_V1_A[32..36], &3u32.to_be_bytes());
+    assert_eq!(&SLOT_V1_A[36..40], &4u32.to_be_bytes());
+    assert_eq!(&SLOT_V1_A[40..64], &SLOT_AAD_V1_A[12..36]);
 
-    assert_eq!(SLOT_V1_B[0], 0x02);
-    assert_eq!(&SLOT_V1_B[1..17], &SLOT_AAD_V1_B[25..41]);
-    assert_eq!(&SLOT_V1_B[17..21], &131072u32.to_be_bytes());
-    assert_eq!(&SLOT_V1_B[21..25], &4u32.to_be_bytes());
-    assert_eq!(&SLOT_V1_B[25..29], &2u32.to_be_bytes());
-    assert_eq!(&SLOT_V1_B[29..53], &SLOT_AAD_V1_B[1..25]);
-    assert_eq!(SLOT_V1_B[53], SLOT_AAD_V1_B[53]);
-    assert_eq!(SLOT_V1_B[53], ALGO_HYBRID_KEM_SLOT);
+    assert_eq!(&SLOT_V1_B[0..12], &SLOT_AAD_V1_B[0..12]);
+    assert_eq!(SLOT_V1_B[1..9], 0x0102_0304_0506_0708u64.to_be_bytes());
+    assert_eq!(SLOT_V1_B[10], 0);
+    assert_eq!(SLOT_V1_B[11], 1);
+    assert_eq!(&SLOT_V1_B[12..28], &SLOT_AAD_V1_B[36..52]);
+    assert_eq!(&SLOT_V1_B[28..32], &131072u32.to_be_bytes());
+    assert_eq!(&SLOT_V1_B[32..36], &4u32.to_be_bytes());
+    assert_eq!(&SLOT_V1_B[36..40], &2u32.to_be_bytes());
+    assert_eq!(&SLOT_V1_B[40..64], &SLOT_AAD_V1_B[12..36]);
 }
 
 #[test]
-fn slot_aad_layout_is_54_bytes() {
-    for aad in [SLOT_AAD_V1_A, SLOT_AAD_V1_B] {
-        assert_eq!(aad.len(), 54);
-        assert_eq!(aad[1..25].len(), 24);
-        assert_eq!(aad[25..41].len(), 16);
+fn slot_aad_layout_is_64_bytes_with_header_prefix() {
+    for (aad, slot) in [(SLOT_AAD_V1_A, SLOT_V1_A), (SLOT_AAD_V1_B, SLOT_V1_B)] {
+        assert_eq!(aad.len(), 64);
+        assert_eq!(&aad[0..12], &slot[0..12]);
+        assert_eq!(&aad[12..36], &slot[40..64]);
+        assert_eq!(&aad[36..52], &slot[12..28]);
+        assert_eq!(&aad[52..64], &slot[28..40]);
     }
-    assert_eq!(SLOT_AAD_V1_A[0], SLOT_V1_A[0]);
-    assert_eq!(&SLOT_AAD_V1_A[41..45], &65536u32.to_be_bytes());
-    assert_eq!(&SLOT_AAD_V1_A[45..49], &3u32.to_be_bytes());
-    assert_eq!(&SLOT_AAD_V1_A[49..53], &4u32.to_be_bytes());
-    assert_eq!(SLOT_AAD_V1_A[53], SLOT_V1_A[53]);
+    assert_eq!(&SLOT_AAD_V1_A[52..56], &65536u32.to_be_bytes());
+    assert_eq!(&SLOT_AAD_V1_A[56..60], &3u32.to_be_bytes());
+    assert_eq!(&SLOT_AAD_V1_A[60..64], &4u32.to_be_bytes());
 
-    assert_eq!(SLOT_AAD_V1_B[0], SLOT_V1_B[0]);
-    assert_eq!(&SLOT_AAD_V1_B[41..45], &131072u32.to_be_bytes());
-    assert_eq!(&SLOT_AAD_V1_B[45..49], &4u32.to_be_bytes());
-    assert_eq!(&SLOT_AAD_V1_B[49..53], &2u32.to_be_bytes());
-    assert_eq!(SLOT_AAD_V1_B[53], SLOT_V1_B[53]);
+    assert_eq!(&SLOT_AAD_V1_B[52..56], &131072u32.to_be_bytes());
+    assert_eq!(&SLOT_AAD_V1_B[56..60], &4u32.to_be_bytes());
+    assert_eq!(&SLOT_AAD_V1_B[60..64], &2u32.to_be_bytes());
 }
 
 #[test]
@@ -295,11 +317,18 @@ fn aead_id_change_invariant() {
 }
 
 #[test]
-fn algo_id_0x03_is_a_hybrid_slot_not_a_pq_aead() {
+fn slot_type_0x03_is_a_hybrid_slot_not_a_pq_aead() {
     assert_eq!(ALGO_HYBRID_KEM_SLOT, 0x03);
-    // 0x03 lives in the slot algo_id space only.
-    assert_eq!(SLOT_V1_B[53], ALGO_HYBRID_KEM_SLOT);
-    assert_eq!(SLOT_AAD_V1_B[53], ALGO_HYBRID_KEM_SLOT);
+    // 0x03 lives in the slot_type space only and has no registered v1 scheme.
+    let header = SlotHeader::new(1, ALGO_HYBRID_KEM_SLOT, 0, 1);
+    assert!(matches!(
+        slot_body_len(ALGO_HYBRID_KEM_SLOT),
+        Err(Error::UnsupportedSlotType(0x03))
+    ));
+    assert!(matches!(
+        RegistrySlot::from_parts(header, &SLOT_V1_A[12..]),
+        Err(Error::UnsupportedSlotType(0x03))
+    ));
     assert_ne!(HEADER_V1_A[8], ALGO_HYBRID_KEM_SLOT);
     assert_ne!(HEADER_V1_B[8], ALGO_HYBRID_KEM_SLOT);
 }
@@ -511,26 +540,33 @@ fn keystore_header_rejects_bad_magic_version_and_lengths() {
 #[test]
 fn slot_codec_round_trips_frozen_vectors_byte_for_byte() {
     for bytes in [SLOT_V1_A, SLOT_V1_B] {
-        let slot = Argon2Slot::from_bytes(bytes).expect("parse frozen slot");
+        let slot = decode_argon2_slot(bytes);
+        assert_eq!(bytes.len(), ARGON2_SLOT_LEN);
+        assert_eq!(ARGON2_SLOT_LEN, SLOT_HEADER_LEN + ARGON2_SLOT_BODY_LEN);
+        assert_eq!(ARGON2_SLOT_AAD_LEN, SLOT_HEADER_LEN + 24 + 16 + 12);
         assert_eq!(slot.to_bytes().as_slice(), bytes);
-        assert_eq!(slot.slot_len(), 104);
+        assert_eq!(slot.slot_len(), 114);
+        assert_eq!(
+            slot.header(),
+            &SlotHeader::from_bytes(bytes).expect("header")
+        );
     }
 }
 
 #[test]
 fn keystore_container_round_trips_header_and_slots() {
     let header = KeystoreHeader::from_bytes(KEYSTORE_HEADER_V1_B).expect("parse header B");
-    let slot = RegistrySlot::from_bytes(SLOT_V1_A).expect("parse registered slot");
+    let slot = decode_registry_slot(SLOT_V1_B);
     let keystore = Keystore::new(header, vec![slot]).expect("build keystore");
 
     let mut expected = KEYSTORE_HEADER_V1_B.to_vec();
-    expected.extend_from_slice(SLOT_V1_A);
+    expected.extend_from_slice(SLOT_V1_B);
     assert_eq!(keystore.to_bytes(), expected);
 
     let parsed = Keystore::from_bytes(&expected).expect("parse keystore");
     assert_eq!(parsed.header(), &header);
     assert_eq!(parsed.slots().len(), 1);
-    assert_eq!(parsed.slots()[0].to_bytes().as_slice(), SLOT_V1_A);
+    assert_eq!(parsed.slots()[0].to_bytes().as_slice(), SLOT_V1_B);
     assert_eq!(parsed.to_bytes(), expected);
 }
 
@@ -551,7 +587,7 @@ fn empty_keystore_maps_to_no_slot() {
 #[test]
 fn keystore_container_rejects_mismatched_slot_count_and_length() {
     let header = KeystoreHeader::new(2, 1);
-    let slot = RegistrySlot::from_bytes(SLOT_V1_A).expect("parse registered slot");
+    let slot = decode_registry_slot(SLOT_V1_A);
     assert!(matches!(
         Keystore::new(header, vec![slot]),
         Err(Error::InvalidSlotCount {
@@ -560,16 +596,15 @@ fn keystore_container_rejects_mismatched_slot_count_and_length() {
         })
     ));
 
-    let header = KeystoreHeader::new(1, 1);
-    let mut bytes = header.to_bytes();
-    bytes.extend_from_slice(&SLOT_V1_A[..SLOT_V1_A.len() - 1]);
+    let mut bytes = KEYSTORE_HEADER_V1_B.to_vec();
+    bytes.extend_from_slice(&SLOT_V1_B[..SLOT_V1_B.len() - 1]);
     assert!(matches!(
         Keystore::from_bytes(&bytes),
         Err(Error::InvalidSlotLen { .. })
     ));
 
-    let mut long = header.to_bytes();
-    long.extend_from_slice(SLOT_V1_A);
+    let mut long = KEYSTORE_HEADER_V1_B.to_vec();
+    long.extend_from_slice(SLOT_V1_B);
     long.push(0);
     assert!(matches!(
         Keystore::from_bytes(&long),

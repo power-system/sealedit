@@ -1,7 +1,8 @@
 //! v1 Argon2 password slot.
 //!
-//! A slot is self-contained: its AAD covers only slot-local fields, so adding
-//! or removing slots does not affect the AAD or tag of any other slot.
+//! The fixed 12-byte slot header is copied verbatim into `slot_aad`, binding
+//! keystore-wide `revision`, `slot_count` and the slot's `slot_index`. Adding,
+//! removing or reordering slots therefore requires re-wrapping every slot.
 //!
 //! Complete slot flow:
 //! `password -> Argon2id(PK) -> HKDF(wrap_key) -> XChaCha20-Poly1305 -> SecretBytes<32>`.
@@ -10,20 +11,23 @@ use crate::error::{Error, Result};
 use crate::hkdf::derive_wrap_key;
 use crate::kdf::derive_password_key;
 use crate::secret::{SecretBuf, SecretBytes};
-use crate::slot::Slot;
+use crate::slot::{Slot, SlotHeader};
 use crate::xchacha::{decrypt_xchacha20_poly1305, encrypt_xchacha20_poly1305};
 
 /// Length of the v1 Argon2 slot AAD in bytes.
-pub const ARGON2_SLOT_AAD_LEN: usize = 54;
+pub const ARGON2_SLOT_AAD_LEN: usize = 64;
 
 /// Length of the frozen v1 Argon2 slot encoding in bytes.
-pub const ARGON2_SLOT_LEN: usize = 104;
+pub const ARGON2_SLOT_LEN: usize = 114;
+
+/// Length of the Argon2 slot body following the fixed 12-byte header.
+pub const ARGON2_SLOT_BODY_LEN: usize = 102;
 
 /// Length of the unwrapped Argon2 slot key in bytes.
 pub const ARGON2_KEY_LEN: usize = 32;
 
-/// Slot wrapping algorithm id for XChaCha20-Poly1305.
-pub const SLOT_ALGO_XCHACHA20_POLY1305_ID: u8 = 0x01;
+/// Slot type for the Argon2id password slot with XChaCha20-Poly1305 wrapping.
+pub const ARGON2_SLOT_TYPE: u8 = 0x01;
 
 /// Length of `wrapped_root_key`: 32-byte key plus 16-byte tag.
 pub const ARGON2_WRAPPED_LEN: usize = 48;
@@ -50,32 +54,32 @@ impl Default for Argon2Params {
     }
 }
 
-/// Fixed slot-local fields bound into the 54-byte v1 Argon2 slot AAD.
+/// Fixed fields bound into the 64-byte v1 Argon2 slot AAD.
+///
+/// The slot header is copied verbatim as the AAD prefix; `slot_type`
+/// determines this body and AAD layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Argon2SlotAad {
-    /// Slot kind byte.
-    pub slot_type: u8,
+    /// Fixed slot header.
+    pub header: SlotHeader,
     /// 24-byte slot nonce.
     pub nonce: [u8; 24],
     /// 16-byte KDF salt.
     pub salt: [u8; 16],
     /// Argon2id KDF cost parameters.
     pub params: Argon2Params,
-    /// Slot wrapping algorithm id.
-    pub algo_id: u8,
 }
 
 impl Argon2SlotAad {
-    /// Encode the slot AAD as the frozen 54-byte v1 sequence.
+    /// Encode the slot AAD as the frozen 64-byte v1 sequence.
     pub fn to_bytes(&self) -> [u8; ARGON2_SLOT_AAD_LEN] {
         let mut aad = [0u8; ARGON2_SLOT_AAD_LEN];
-        aad[0] = self.slot_type;
-        aad[1..25].copy_from_slice(&self.nonce);
-        aad[25..41].copy_from_slice(&self.salt);
-        aad[41..45].copy_from_slice(&self.params.m_cost.to_be_bytes());
-        aad[45..49].copy_from_slice(&self.params.t_cost.to_be_bytes());
-        aad[49..53].copy_from_slice(&self.params.p_cost.to_be_bytes());
-        aad[53] = self.algo_id;
+        aad[0..12].copy_from_slice(&self.header.to_bytes());
+        aad[12..36].copy_from_slice(&self.nonce);
+        aad[36..52].copy_from_slice(&self.salt);
+        aad[52..56].copy_from_slice(&self.params.m_cost.to_be_bytes());
+        aad[56..60].copy_from_slice(&self.params.t_cost.to_be_bytes());
+        aad[60..64].copy_from_slice(&self.params.p_cost.to_be_bytes());
         aad
     }
 }
@@ -93,8 +97,8 @@ impl Argon2Slot {
         secret: SecretBytes<ARGON2_KEY_LEN>,
         aad: Argon2SlotAad,
     ) -> Result<Self> {
-        if aad.algo_id != SLOT_ALGO_XCHACHA20_POLY1305_ID {
-            return Err(Error::UnsupportedAead(aad.algo_id));
+        if aad.header.slot_type() != ARGON2_SLOT_TYPE {
+            return Err(Error::UnsupportedSlotType(aad.header.slot_type()));
         }
 
         let derived_wrap_key = Self::derive_slot_wrap_key(&password, &aad)?;
@@ -123,7 +127,7 @@ impl Argon2Slot {
 
     fn derive_slot_wrap_key(password: &SecretBuf, aad: &Argon2SlotAad) -> Result<SecretBytes<32>> {
         let pk = derive_password_key(password, &aad.salt, aad.params)?;
-        Ok(derive_wrap_key(&pk, &aad.salt, aad.slot_type))
+        Ok(derive_wrap_key(&pk, &aad.salt, aad.header.slot_type()))
     }
 
     fn read_u32(bytes: &[u8], offset: usize) -> u32 {
@@ -137,46 +141,45 @@ impl Argon2Slot {
 }
 
 impl Slot for Argon2Slot {
-    const ALGO_ID: u8 = SLOT_ALGO_XCHACHA20_POLY1305_ID;
+    const SLOT_TYPE: u8 = ARGON2_SLOT_TYPE;
     const SLOT_LEN: usize = ARGON2_SLOT_LEN;
     const KEY_LEN: usize = ARGON2_KEY_LEN;
     const WRAPPED_LEN: usize = ARGON2_WRAPPED_LEN;
 
-    fn algo_id(&self) -> u8 {
-        self.aad.algo_id
+    fn header(&self) -> &SlotHeader {
+        &self.aad.header
     }
 
-    fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        if bytes.len() != Self::SLOT_LEN {
+    fn from_parts(header: SlotHeader, body: &[u8]) -> Result<Self> {
+        if body.len() != ARGON2_SLOT_BODY_LEN {
             return Err(Error::InvalidSlotLen {
-                expected: Self::SLOT_LEN,
-                actual: bytes.len(),
+                expected: ARGON2_SLOT_BODY_LEN,
+                actual: body.len(),
             });
         }
 
-        let wrapped_len = u16::from_be_bytes([bytes[54], bytes[55]]) as usize;
+        let wrapped_len = u16::from_be_bytes([body[52], body[53]]) as usize;
         if wrapped_len != ARGON2_WRAPPED_LEN {
             return Err(Error::InvalidWrappedLen(wrapped_len));
         }
 
         let mut salt = [0u8; 16];
-        salt.copy_from_slice(&bytes[1..17]);
+        salt.copy_from_slice(&body[0..16]);
         let mut nonce = [0u8; 24];
-        nonce.copy_from_slice(&bytes[29..53]);
+        nonce.copy_from_slice(&body[28..52]);
         let mut wrapped = [0u8; ARGON2_WRAPPED_LEN];
-        wrapped.copy_from_slice(&bytes[56..104]);
+        wrapped.copy_from_slice(&body[54..102]);
 
         Ok(Self {
             aad: Argon2SlotAad {
-                slot_type: bytes[0],
+                header,
                 nonce,
                 salt,
                 params: Argon2Params {
-                    m_cost: Self::read_u32(bytes, 17),
-                    t_cost: Self::read_u32(bytes, 21),
-                    p_cost: Self::read_u32(bytes, 25),
+                    m_cost: Self::read_u32(body, 16),
+                    t_cost: Self::read_u32(body, 20),
+                    p_cost: Self::read_u32(body, 24),
                 },
-                algo_id: bytes[53],
             },
             wrapped,
         })
@@ -184,15 +187,14 @@ impl Slot for Argon2Slot {
 
     fn to_bytes(&self) -> Vec<u8> {
         let mut bytes = [0u8; ARGON2_SLOT_LEN];
-        bytes[0] = self.aad.slot_type;
-        bytes[1..17].copy_from_slice(&self.aad.salt);
-        bytes[17..21].copy_from_slice(&self.aad.params.m_cost.to_be_bytes());
-        bytes[21..25].copy_from_slice(&self.aad.params.t_cost.to_be_bytes());
-        bytes[25..29].copy_from_slice(&self.aad.params.p_cost.to_be_bytes());
-        bytes[29..53].copy_from_slice(&self.aad.nonce);
-        bytes[53] = self.aad.algo_id;
-        bytes[54..56].copy_from_slice(&(ARGON2_WRAPPED_LEN as u16).to_be_bytes());
-        bytes[56..].copy_from_slice(&self.wrapped);
+        bytes[0..12].copy_from_slice(&self.aad.header.to_bytes());
+        bytes[12..28].copy_from_slice(&self.aad.salt);
+        bytes[28..32].copy_from_slice(&self.aad.params.m_cost.to_be_bytes());
+        bytes[32..36].copy_from_slice(&self.aad.params.t_cost.to_be_bytes());
+        bytes[36..40].copy_from_slice(&self.aad.params.p_cost.to_be_bytes());
+        bytes[40..64].copy_from_slice(&self.aad.nonce);
+        bytes[64..66].copy_from_slice(&(ARGON2_WRAPPED_LEN as u16).to_be_bytes());
+        bytes[66..].copy_from_slice(&self.wrapped);
         bytes.to_vec()
     }
 
@@ -203,10 +205,10 @@ impl Slot for Argon2Slot {
         let plaintext =
             decrypt_xchacha20_poly1305(&derived_wrap_key, &self.aad.nonce, &aad, &self.wrapped)?;
 
-        // Authenticate the AAD before rejecting a mismatched algorithm id so
-        // tampering with `algo_id` reports AuthFailed like any other AAD change.
-        if self.aad.algo_id != SLOT_ALGO_XCHACHA20_POLY1305_ID {
-            return Err(Error::UnsupportedAead(self.aad.algo_id));
+        // Authenticate the AAD before rejecting a mismatched slot type so
+        // tampering with `slot_type` reports AuthFailed like any other AAD change.
+        if self.aad.header.slot_type() != ARGON2_SLOT_TYPE {
+            return Err(Error::UnsupportedSlotType(self.aad.header.slot_type()));
         }
         if plaintext.len() != ARGON2_KEY_LEN {
             return Err(Error::AuthFailed);
@@ -219,12 +221,12 @@ impl Slot for Argon2Slot {
 #[cfg(test)]
 mod tests {
     use super::{
-        ARGON2_KEY_LEN, ARGON2_SLOT_AAD_LEN, ARGON2_SLOT_LEN, ARGON2_WRAPPED_LEN, Argon2Params,
-        Argon2Slot, Argon2SlotAad, SLOT_ALGO_XCHACHA20_POLY1305_ID,
+        ARGON2_KEY_LEN, ARGON2_SLOT_AAD_LEN, ARGON2_SLOT_BODY_LEN, ARGON2_SLOT_LEN,
+        ARGON2_SLOT_TYPE, ARGON2_WRAPPED_LEN, Argon2Params, Argon2Slot, Argon2SlotAad,
     };
-    use crate::error::Error;
+    use crate::error::{Error, Result};
     use crate::secret::{SecretBuf, SecretBytes};
-    use crate::slot::Slot;
+    use crate::slot::{SLOT_HEADER_LEN, Slot, SlotHeader, slot_body_len};
 
     fn secret_buf(bytes: &[u8]) -> SecretBuf {
         let mut buf = SecretBuf::with_capacity(bytes.len());
@@ -236,9 +238,13 @@ mod tests {
         secret_buf(b"correct horse battery staple")
     }
 
+    fn test_header() -> SlotHeader {
+        SlotHeader::new(1, ARGON2_SLOT_TYPE, 0, 1)
+    }
+
     fn test_aad() -> Argon2SlotAad {
         Argon2SlotAad {
-            slot_type: 0x01,
+            header: test_header(),
             nonce: [0x50; 24],
             salt: [0x40; 16],
             params: Argon2Params {
@@ -246,7 +252,6 @@ mod tests {
                 t_cost: 2,
                 p_cost: 2,
             },
-            algo_id: SLOT_ALGO_XCHACHA20_POLY1305_ID,
         }
     }
 
@@ -256,6 +261,19 @@ mod tests {
 
     fn test_slot() -> Argon2Slot {
         Argon2Slot::new(test_password(), test_root_key(), test_aad()).expect("create slot")
+    }
+
+    fn decode_argon2(bytes: &[u8]) -> Result<Argon2Slot> {
+        let header = SlotHeader::from_bytes(bytes)?;
+        let body_len = slot_body_len(header.slot_type())?;
+        let total_len = SLOT_HEADER_LEN + body_len;
+        if bytes.len() != total_len {
+            return Err(Error::InvalidSlotLen {
+                expected: total_len,
+                actual: bytes.len(),
+            });
+        }
+        Argon2Slot::from_parts(header, &bytes[SLOT_HEADER_LEN..])
     }
 
     fn assert_auth_failed(slot: &Argon2Slot, label: &str) {
@@ -270,14 +288,31 @@ mod tests {
     }
 
     fn assert_auth_failed_bytes(bytes: &[u8], label: &str) {
-        let slot = Argon2Slot::from_bytes(bytes).expect("tampered slot must parse");
+        let slot = decode_argon2(bytes).expect("tampered slot must parse");
         assert_auth_failed(&slot, label);
     }
 
     #[test]
-    fn slot_aad_layout_is_54_bytes_with_big_endian_fields() {
+    fn module_doc_matches_re_wrapping_invariant() {
+        let doc_header: String = include_str!("argon2.rs")
+            .lines()
+            .take_while(|line| !line.starts_with("use "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            doc_header.contains("requires re-wrapping every slot"),
+            "module doc must state the keystore re-wrapping invariant"
+        );
+        assert!(
+            doc_header.contains("slot header"),
+            "module doc must mention the fixed slot header"
+        );
+    }
+
+    #[test]
+    fn slot_aad_layout_is_64_bytes_with_header_prefix_and_be_fields() {
         let aad = Argon2SlotAad {
-            slot_type: 0x02,
+            header: SlotHeader::new(0x0102_0304_0506_0708, ARGON2_SLOT_TYPE, 2, 3),
             nonce: [0x50; 24],
             salt: [0x40; 16],
             params: Argon2Params {
@@ -285,43 +320,42 @@ mod tests {
                 t_cost: 3,
                 p_cost: 4,
             },
-            algo_id: 0x01,
         };
 
         let bytes = aad.to_bytes();
         assert_eq!(bytes.len(), ARGON2_SLOT_AAD_LEN);
-        assert_eq!(ARGON2_SLOT_AAD_LEN, 54);
-        assert_eq!(bytes[0], aad.slot_type);
-        assert_eq!(&bytes[1..25], &aad.nonce);
-        assert_eq!(&bytes[25..41], &aad.salt);
-        assert_eq!(&bytes[41..45], &aad.params.m_cost.to_be_bytes());
-        assert_eq!(&bytes[45..49], &aad.params.t_cost.to_be_bytes());
-        assert_eq!(&bytes[49..53], &aad.params.p_cost.to_be_bytes());
-        assert_eq!(bytes[53], aad.algo_id);
+        assert_eq!(ARGON2_SLOT_AAD_LEN, 64);
+        assert_eq!(&bytes[0..12], &aad.header.to_bytes());
+        assert_eq!(&bytes[12..36], &aad.nonce);
+        assert_eq!(&bytes[36..52], &aad.salt);
+        assert_eq!(&bytes[52..56], &aad.params.m_cost.to_be_bytes());
+        assert_eq!(&bytes[56..60], &aad.params.t_cost.to_be_bytes());
+        assert_eq!(&bytes[60..64], &aad.params.p_cost.to_be_bytes());
     }
 
     #[test]
-    fn slot_codec_round_trip_is_104_bytes() {
+    fn slot_codec_round_trip_is_114_bytes() {
         let aad = test_aad();
         let root_key = test_root_key();
         let slot = Argon2Slot::new(test_password(), test_root_key(), aad).expect("create slot");
 
         let bytes = slot.to_bytes();
         assert_eq!(bytes.len(), ARGON2_SLOT_LEN);
-        assert_eq!(ARGON2_SLOT_LEN, 104);
-        assert_eq!(bytes[0], aad.slot_type);
-        assert_eq!(&bytes[1..17], &aad.salt);
-        assert_eq!(&bytes[17..21], &aad.params.m_cost.to_be_bytes());
-        assert_eq!(&bytes[21..25], &aad.params.t_cost.to_be_bytes());
-        assert_eq!(&bytes[25..29], &aad.params.p_cost.to_be_bytes());
-        assert_eq!(&bytes[29..53], &aad.nonce);
-        assert_eq!(bytes[53], aad.algo_id);
-        assert_eq!(&bytes[54..56], &(ARGON2_WRAPPED_LEN as u16).to_be_bytes());
+        assert_eq!(ARGON2_SLOT_LEN, 114);
+        assert_eq!(ARGON2_SLOT_BODY_LEN, 102);
+        assert_eq!(&bytes[0..12], &aad.header.to_bytes());
+        assert_eq!(&bytes[12..28], &aad.salt);
+        assert_eq!(&bytes[28..32], &aad.params.m_cost.to_be_bytes());
+        assert_eq!(&bytes[32..36], &aad.params.t_cost.to_be_bytes());
+        assert_eq!(&bytes[36..40], &aad.params.p_cost.to_be_bytes());
+        assert_eq!(&bytes[40..64], &aad.nonce);
+        assert_eq!(&bytes[64..66], &(ARGON2_WRAPPED_LEN as u16).to_be_bytes());
         assert_eq!(ARGON2_WRAPPED_LEN, 48);
-        assert_ne!(&bytes[56..], root_key.as_bytes());
+        assert_ne!(&bytes[66..], root_key.as_bytes());
 
-        let parsed = Argon2Slot::from_bytes(&bytes).expect("parse slot");
+        let parsed = decode_argon2(&bytes).expect("parse slot");
         assert_eq!(parsed.aad(), &aad);
+        assert_eq!(parsed.header(), &aad.header);
         assert_eq!(parsed.to_bytes(), bytes);
 
         let recovered = parsed.unwrap(test_password()).expect("unwrap root key");
@@ -330,35 +364,56 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_slot_algo_id_is_rejected_with_unsupported_aead() {
+    fn unsupported_slot_type_is_rejected_with_unsupported_slot_type() {
         let mut aad = test_aad();
-        aad.algo_id = 0x02;
+        aad.header = SlotHeader::new(1, 0x02, 0, 1);
 
         let err = match Argon2Slot::new(test_password(), test_root_key(), aad) {
-            Ok(_) => panic!("unsupported slot algo_id must be rejected"),
+            Ok(_) => panic!("unsupported slot_type must be rejected"),
             Err(err) => err,
         };
         assert!(
-            matches!(err, Error::UnsupportedAead(0x02)),
+            matches!(err, Error::UnsupportedSlotType(0x02)),
             "unexpected error: {err:?}"
         );
     }
 
     #[test]
-    fn from_bytes_rejects_wrong_slot_len() {
-        for len in [0usize, 1, 47, 49, 103, 105, u16::MAX as usize] {
-            let bytes = vec![0u8; len];
-            let err = match Argon2Slot::from_bytes(&bytes) {
+    fn decode_rejects_wrong_slot_len() {
+        for len in [0usize, 1, 11, 113, 115, u16::MAX as usize] {
+            let mut bytes = vec![0u8; len];
+            if len >= 12 {
+                bytes[0] = 0x01;
+                bytes[9] = ARGON2_SLOT_TYPE;
+            }
+            let err = match decode_argon2(&bytes) {
                 Ok(_) => panic!("slot len={len} must be rejected"),
+                Err(err) => err,
+            };
+            let expected = if len < 12 { 12 } else { ARGON2_SLOT_LEN };
+            assert!(
+                matches!(
+                    err,
+                    Error::InvalidSlotLen { expected: exp, actual }
+                        if exp == expected && actual == len
+                ),
+                "unexpected error for slot len={len}: {err:?}"
+            );
+        }
+
+        let header = test_header();
+        for len in [0usize, 1, 101, 103] {
+            let err = match Argon2Slot::from_parts(header, &vec![0u8; len]) {
+                Ok(_) => panic!("body len={len} must be rejected"),
                 Err(err) => err,
             };
             assert!(
                 matches!(
                     err,
                     Error::InvalidSlotLen { expected, actual }
-                        if expected == ARGON2_SLOT_LEN && actual == len
+                        if expected == ARGON2_SLOT_BODY_LEN && actual == len
                 ),
-                "unexpected error for slot len={len}: {err:?}"
+                "unexpected error for body len={len}: {err:?}"
             );
         }
     }
@@ -369,8 +424,8 @@ mod tests {
 
         for len in [0u16, 1, 47, 49, 64, u16::MAX] {
             let mut tampered = bytes.clone();
-            tampered[54..56].copy_from_slice(&len.to_be_bytes());
-            let err = match Argon2Slot::from_bytes(&tampered) {
+            tampered[64..66].copy_from_slice(&len.to_be_bytes());
+            let err = match decode_argon2(&tampered) {
                 Ok(_) => panic!("wrapped_len={len} must be rejected"),
                 Err(err) => err,
             };
@@ -386,30 +441,65 @@ mod tests {
         let bytes = test_slot().to_bytes();
 
         for (label, offset) in [
-            ("slot_type", 0usize),
-            ("m_cost", 20),
-            ("t_cost", 24),
-            ("p_cost", 28),
+            ("m_cost", 31usize),
+            ("t_cost", 35),
+            ("p_cost", 39),
+            ("slot_index", 10),
+            ("slot_count", 11),
         ] {
             let mut tampered = bytes.clone();
             tampered[offset] ^= 0x01;
             assert_auth_failed_bytes(&tampered, label);
         }
 
-        for i in 29..53 {
+        for i in 1..9 {
             let mut tampered = bytes.clone();
             tampered[i] ^= 0x01;
-            assert_auth_failed_bytes(&tampered, &format!("nonce[{}]", i - 29));
+            assert_auth_failed_bytes(&tampered, &format!("revision[{}]", i - 1));
         }
-        for i in 1..17 {
+        for i in 40..64 {
             let mut tampered = bytes.clone();
             tampered[i] ^= 0x01;
-            assert_auth_failed_bytes(&tampered, &format!("salt[{}]", i - 1));
+            assert_auth_failed_bytes(&tampered, &format!("nonce[{}]", i - 40));
         }
-        for algo_id in [0x00, 0x02, 0x03, 0xff] {
+        for i in 12..28 {
             let mut tampered = bytes.clone();
-            tampered[53] = algo_id;
-            assert_auth_failed_bytes(&tampered, &format!("algo_id={algo_id}"));
+            tampered[i] ^= 0x01;
+            assert_auth_failed_bytes(&tampered, &format!("salt[{}]", i - 12));
+        }
+        // The canonical pipeline rejects an unknown slot_type at
+        // `slot_body_len`; `from_parts` still authenticates the header byte.
+        for slot_type in [0x00, 0x02, 0x03, 0xff] {
+            let mut tampered = bytes.clone();
+            tampered[9] = slot_type;
+            let header = SlotHeader::from_bytes(&tampered).expect("header");
+            let slot =
+                Argon2Slot::from_parts(header, &tampered[12..]).expect("parse tampered slot");
+            let err = match slot.unwrap(test_password()) {
+                Ok(_) => panic!("slot_type={slot_type} must fail authentication"),
+                Err(err) => err,
+            };
+            assert!(
+                matches!(err, Error::AuthFailed),
+                "unexpected error for slot_type={slot_type}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn tampered_version_maps_to_unsupported_version() {
+        let bytes = test_slot().to_bytes();
+        for version in [0x00, 0x02, 0xff] {
+            let mut tampered = bytes.clone();
+            tampered[0] = version;
+            let err = match decode_argon2(&tampered) {
+                Ok(_) => panic!("version {version:#04x} must be rejected"),
+                Err(err) => err,
+            };
+            assert!(
+                matches!(err, Error::UnsupportedVersion(rejected) if rejected == version),
+                "unexpected error for version {version:#04x}: {err:?}"
+            );
         }
     }
 
@@ -417,13 +507,13 @@ mod tests {
     fn tampering_any_wrapped_root_key_or_wrong_password_fails_authentication() {
         let bytes = test_slot().to_bytes();
 
-        for i in 56..104 {
+        for i in 66..114 {
             let mut tampered = bytes.clone();
             tampered[i] ^= 0x80;
-            assert_auth_failed_bytes(&tampered, &format!("wrapped[{}]", i - 56));
+            assert_auth_failed_bytes(&tampered, &format!("wrapped[{}]", i - 66));
         }
 
-        let slot = Argon2Slot::from_bytes(&bytes).expect("parse slot");
+        let slot = decode_argon2(&bytes).expect("parse slot");
         let err = match slot.unwrap(secret_buf(b"wrong password")) {
             Ok(_) => panic!("wrong password must fail authentication"),
             Err(err) => err,

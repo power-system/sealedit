@@ -1,18 +1,23 @@
 //! Slot trait for complete keystore slot schemes.
+//!
+//! Every slot starts with the fixed 12-byte [`SlotHeader`]. A decoder reads
+//! `SlotHeader::from_bytes`, looks up `slot_body_len(header.slot_type())`, and
+//! passes `(header, body)` to `RegistrySlot::from_parts`. `SLOT_TYPE`
+//! identifies the scheme, which determines the body layout and `slot_aad`
+//! composition. Implementations own the whole process for their slot kind.
+//! For the v1 Argon2 password slot that is `Argon2id -> PK -> HKDF wrap_key ->
+//! XChaCha20-Poly1305 -> SecretBuf`. Future RSA/ECC/KEM slots implement this
+//! same trait in their own files.
 
 use crate::error::Result;
 use crate::secret::SecretBuf;
+use crate::slot::header::SlotHeader;
 
-/// One complete keystore slot scheme from its encoded slot bytes and
-/// credentials to an unwrapped key of `key_len()` bytes.
-///
-/// Implementations own the whole process for their slot kind. For the v1
-/// Argon2 password slot that is `Argon2id -> PK -> HKDF wrap_key ->
-/// XChaCha20-Poly1305 -> SecretBuf`. Future RSA/ECC/KEM slots implement this
-/// same trait in their own files.
+/// One complete keystore slot scheme from its header, body and credentials
+/// to an unwrapped key of `key_len()` bytes.
 pub trait Slot {
-    /// Slot wrapping algorithm id byte stored in the slot and bound into AAD.
-    const ALGO_ID: u8;
+    /// Slot scheme id stored in the header and bound into `slot_aad`.
+    const SLOT_TYPE: u8;
 
     /// Canonical encoded slot length in bytes for this slot scheme.
     const SLOT_LEN: usize;
@@ -23,9 +28,9 @@ pub trait Slot {
     /// Expected byte length of the wrapped key encoding.
     const WRAPPED_LEN: usize;
 
-    /// Slot wrapping algorithm id for this slot.
-    fn algo_id(&self) -> u8 {
-        Self::ALGO_ID
+    /// Slot scheme id for this slot.
+    fn slot_type(&self) -> u8 {
+        Self::SLOT_TYPE
     }
 
     /// Canonical encoded slot length in bytes for this slot.
@@ -43,12 +48,15 @@ pub trait Slot {
         Self::WRAPPED_LEN
     }
 
-    /// Parse and validate a slot from its canonical encoding.
-    fn from_bytes(bytes: &[u8]) -> Result<Self>
+    /// Borrow the fixed slot header.
+    fn header(&self) -> &SlotHeader;
+
+    /// Parse and validate a slot from its decoded header and body.
+    fn from_parts(header: SlotHeader, body: &[u8]) -> Result<Self>
     where
         Self: Sized;
 
-    /// Encode the slot to its canonical representation.
+    /// Encode the complete slot, including its fixed header.
     fn to_bytes(&self) -> Vec<u8>;
 
     /// Unwrap the secret key using the caller-supplied credential bytes.
