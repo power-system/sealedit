@@ -98,6 +98,41 @@ macro_rules! registry_slot {
                 _ => Err(Error::UnsupportedAead(algo_id)),
             }
         }
+
+        /// Decode one slot from the start of `bytes`, returning the slot and the
+        /// number of bytes consumed.
+        ///
+        /// Slot implementations own their encoded length; callers must not
+        /// assume a fixed slot width.
+        pub fn slot_from_prefix(bytes: &[u8]) -> Result<(RegistrySlot, usize)> {
+            let mut last_err = Error::UnsupportedAead(0);
+            let mut unsupported = None;
+            $(
+                let len = <$backend as Slot>::SLOT_LEN;
+                if bytes.len() >= len {
+                    match <$backend as Slot>::from_bytes(&bytes[..len]) {
+                        Ok(slot) => {
+                            let id = slot.algo_id();
+                            if id == <$backend as Slot>::ALGO_ID {
+                                return Ok((RegistrySlot::$variant(slot), len));
+                            }
+                            unsupported = Some(id);
+                        }
+                        Err(err) => last_err = err,
+                    }
+                } else {
+                    last_err = Error::InvalidSlotLen {
+                        expected: len,
+                        actual: bytes.len(),
+                    };
+                }
+            )+
+            if let Some(id) = unsupported {
+                Err(Error::UnsupportedAead(id))
+            } else {
+                Err(last_err)
+            }
+        }
     };
 }
 

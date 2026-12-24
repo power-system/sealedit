@@ -145,6 +145,10 @@ mod vectors {
 use sealedit_core::content::{ContentAead, aead_from_id};
 use sealedit_core::error::Error;
 use sealedit_core::header::{FILE_FORMAT_VERSION, FileHeader, HEADER_PREFIX_LEN};
+use sealedit_core::keystore::{
+    KEYSTORE_FORMAT_VERSION, KEYSTORE_HEADER_LEN, Keystore, KeystoreHeader,
+};
+use sealedit_core::slot::{Argon2Slot, RegistrySlot, Slot};
 use vectors::*;
 
 /// The §7 hex strings of FORMAT.md are machine-checked, not hand-reviewed.
@@ -444,6 +448,132 @@ fn file_header_constructor_validates_aead_and_nonce_length() {
             expected: 24,
             actual: 12
         })
+    ));
+}
+
+#[test]
+fn keystore_header_round_trips_frozen_vectors_byte_for_byte() {
+    for bytes in [KEYSTORE_HEADER_V1_A, KEYSTORE_HEADER_V1_B] {
+        let header = KeystoreHeader::from_bytes(bytes).expect("parse frozen keystore header");
+        assert_eq!(header.version(), KEYSTORE_FORMAT_VERSION);
+        assert_eq!(header.header_len(), KEYSTORE_HEADER_LEN);
+        assert_eq!(header.to_bytes().as_slice(), bytes);
+    }
+
+    let a = KeystoreHeader::from_bytes(KEYSTORE_HEADER_V1_A).expect("parse keystore header A");
+    assert_eq!(a.slot_count(), 2);
+    assert_eq!(a.revision(), 1);
+
+    let b = KeystoreHeader::from_bytes(KEYSTORE_HEADER_V1_B).expect("parse keystore header B");
+    assert_eq!(b.slot_count(), 1);
+    assert_eq!(b.revision(), 0x0102_0304_0506_0708);
+    assert_eq!(
+        KeystoreHeader::new(2, 1).to_bytes().as_slice(),
+        KEYSTORE_HEADER_V1_A
+    );
+}
+
+#[test]
+fn keystore_header_rejects_bad_magic_version_and_lengths() {
+    let mut bad_magic = KEYSTORE_HEADER_V1_A.to_vec();
+    bad_magic[0] ^= 0x01;
+    assert!(matches!(
+        KeystoreHeader::from_bytes(&bad_magic),
+        Err(Error::InvalidMagic)
+    ));
+
+    let mut bad_version = KEYSTORE_HEADER_V1_A.to_vec();
+    bad_version[7] = 0x02;
+    assert!(matches!(
+        KeystoreHeader::from_bytes(&bad_version),
+        Err(Error::UnsupportedVersion(0x02))
+    ));
+
+    for len in [0usize, 7, 8, 9, 16] {
+        assert!(matches!(
+            KeystoreHeader::from_bytes(&KEYSTORE_HEADER_V1_A[..len]),
+            Err(Error::InvalidHeaderLen { expected, actual })
+                if expected == KEYSTORE_HEADER_LEN && actual == len
+        ));
+    }
+
+    let mut long = KEYSTORE_HEADER_V1_A.to_vec();
+    long.push(0);
+    assert!(matches!(
+        KeystoreHeader::from_bytes(&long),
+        Err(Error::InvalidHeaderLen {
+            expected: KEYSTORE_HEADER_LEN,
+            actual: 18
+        })
+    ));
+}
+
+#[test]
+fn slot_codec_round_trips_frozen_vectors_byte_for_byte() {
+    for bytes in [SLOT_V1_A, SLOT_V1_B] {
+        let slot = Argon2Slot::from_bytes(bytes).expect("parse frozen slot");
+        assert_eq!(slot.to_bytes().as_slice(), bytes);
+        assert_eq!(slot.slot_len(), 104);
+    }
+}
+
+#[test]
+fn keystore_container_round_trips_header_and_slots() {
+    let header = KeystoreHeader::from_bytes(KEYSTORE_HEADER_V1_B).expect("parse header B");
+    let slot = RegistrySlot::from_bytes(SLOT_V1_A).expect("parse registered slot");
+    let keystore = Keystore::new(header, vec![slot]).expect("build keystore");
+
+    let mut expected = KEYSTORE_HEADER_V1_B.to_vec();
+    expected.extend_from_slice(SLOT_V1_A);
+    assert_eq!(keystore.to_bytes(), expected);
+
+    let parsed = Keystore::from_bytes(&expected).expect("parse keystore");
+    assert_eq!(parsed.header(), &header);
+    assert_eq!(parsed.slots().len(), 1);
+    assert_eq!(parsed.slots()[0].to_bytes().as_slice(), SLOT_V1_A);
+    assert_eq!(parsed.to_bytes(), expected);
+}
+
+#[test]
+fn empty_keystore_maps_to_no_slot() {
+    let empty_header = KeystoreHeader::new(0, 7);
+    assert_eq!(empty_header.slot_count(), 0);
+    assert!(matches!(
+        Keystore::from_bytes(&empty_header.to_bytes()),
+        Err(Error::NoSlot)
+    ));
+    assert!(matches!(
+        Keystore::new(empty_header, Vec::new()),
+        Err(Error::NoSlot)
+    ));
+}
+
+#[test]
+fn keystore_container_rejects_mismatched_slot_count_and_length() {
+    let header = KeystoreHeader::new(2, 1);
+    let slot = RegistrySlot::from_bytes(SLOT_V1_A).expect("parse registered slot");
+    assert!(matches!(
+        Keystore::new(header, vec![slot]),
+        Err(Error::InvalidSlotCount {
+            expected: 2,
+            actual: 1
+        })
+    ));
+
+    let header = KeystoreHeader::new(1, 1);
+    let mut bytes = header.to_bytes();
+    bytes.extend_from_slice(&SLOT_V1_A[..SLOT_V1_A.len() - 1]);
+    assert!(matches!(
+        Keystore::from_bytes(&bytes),
+        Err(Error::InvalidSlotLen { .. })
+    ));
+
+    let mut long = header.to_bytes();
+    long.extend_from_slice(SLOT_V1_A);
+    long.push(0);
+    assert!(matches!(
+        Keystore::from_bytes(&long),
+        Err(Error::InvalidSlotLen { .. })
     ));
 }
 

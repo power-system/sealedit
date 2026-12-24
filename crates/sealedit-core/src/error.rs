@@ -11,6 +11,9 @@ pub enum Error {
     #[error("invalid slot length: expected {expected} bytes, got {actual}")]
     InvalidSlotLen { expected: usize, actual: usize },
 
+    #[error("invalid slot count: expected {expected}, got {actual}")]
+    InvalidSlotCount { expected: usize, actual: usize },
+
     #[error("invalid header magic")]
     InvalidMagic,
 
