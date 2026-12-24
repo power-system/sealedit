@@ -2,7 +2,10 @@
 //!
 //! Layout (FORMAT.md section 2.1):
 //! `magic(7) || version(1) || aead_id(1) || generation(8, BE)
-//!  || parent_node_seed(16) || leaf_node_seed(16) || content_nonce(nonce_len)`.
+//!  || parent_seed(16) || leaf_seed(16) || content_nonce(nonce_len)`.
+//!
+//! `parent_seed` and `leaf_seed` are named `parent_node_seed` and
+//! `leaf_node_seed` in FORMAT.md; the wire layout is unchanged.
 //!
 //! The header length is `49 + nonce_len(aead_id)`; `content_nonce` is the only
 //! variable-width field. The encoded header is also the content AAD
@@ -13,7 +16,7 @@ use crate::error::{Error, Result};
 
 /// Fixed header prefix before the algorithm-dependent `content_nonce`:
 /// `magic(7) || version(1) || aead_id(1) || generation(8)
-/// || parent_node_seed(16) || leaf_node_seed(16)`.
+/// || parent_seed(16) || leaf_seed(16)`.
 pub const HEADER_PREFIX_LEN: usize = 49;
 
 /// Magic bytes for the v1 encrypted file header: ASCII `SEDIT1` plus NUL.
@@ -23,15 +26,15 @@ pub const FILE_HEADER_MAGIC: [u8; 7] = *b"SEDIT1\0";
 pub const FILE_FORMAT_VERSION: u8 = 0x01;
 
 /// Length of a node seed in the file header.
-pub const NODE_SEED_LEN: usize = 16;
+pub const SEED_LEN: usize = 16;
 
 /// Parsed and validated v1 encrypted file header.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileHeader {
     aead_id: u8,
     generation: u64,
-    parent_node_seed: [u8; NODE_SEED_LEN],
-    leaf_node_seed: [u8; NODE_SEED_LEN],
+    parent_seed: [u8; SEED_LEN],
+    leaf_seed: [u8; SEED_LEN],
     content_nonce: Vec<u8>,
 }
 
@@ -41,8 +44,8 @@ impl FileHeader {
     pub fn new(
         aead_id: u8,
         generation: u64,
-        parent_node_seed: [u8; NODE_SEED_LEN],
-        leaf_node_seed: [u8; NODE_SEED_LEN],
+        parent_seed: [u8; SEED_LEN],
+        leaf_seed: [u8; SEED_LEN],
         content_nonce: Vec<u8>,
     ) -> Result<Self> {
         let nonce_len = nonce_len(aead_id)?;
@@ -55,8 +58,8 @@ impl FileHeader {
         Ok(Self {
             aead_id,
             generation,
-            parent_node_seed,
-            leaf_node_seed,
+            parent_seed,
+            leaf_seed,
             content_nonce,
         })
     }
@@ -98,19 +101,19 @@ impl FileHeader {
         generation_bytes.copy_from_slice(&bytes[9..17]);
         let generation = u64::from_be_bytes(generation_bytes);
 
-        let mut parent_node_seed = [0u8; NODE_SEED_LEN];
-        parent_node_seed.copy_from_slice(&bytes[17..33]);
+        let mut parent_seed = [0u8; SEED_LEN];
+        parent_seed.copy_from_slice(&bytes[17..33]);
 
-        let mut leaf_node_seed = [0u8; NODE_SEED_LEN];
-        leaf_node_seed.copy_from_slice(&bytes[33..49]);
+        let mut leaf_seed = [0u8; SEED_LEN];
+        leaf_seed.copy_from_slice(&bytes[33..49]);
 
         let content_nonce = bytes[HEADER_PREFIX_LEN..expected].to_vec();
 
         Ok(Self {
             aead_id: bytes[8],
             generation,
-            parent_node_seed,
-            leaf_node_seed,
+            parent_seed,
+            leaf_seed,
             content_nonce,
         })
     }
@@ -131,13 +134,13 @@ impl FileHeader {
     }
 
     /// 16-byte parent node seed.
-    pub fn parent_node_seed(&self) -> &[u8; NODE_SEED_LEN] {
-        &self.parent_node_seed
+    pub fn parent_seed(&self) -> &[u8; SEED_LEN] {
+        &self.parent_seed
     }
 
     /// 16-byte leaf node seed.
-    pub fn leaf_node_seed(&self) -> &[u8; NODE_SEED_LEN] {
-        &self.leaf_node_seed
+    pub fn leaf_seed(&self) -> &[u8; SEED_LEN] {
+        &self.leaf_seed
     }
 
     /// Content nonce whose width is `nonce_len(aead_id)`.
@@ -159,8 +162,8 @@ impl FileHeader {
         bytes.push(FILE_FORMAT_VERSION);
         bytes.push(self.aead_id);
         bytes.extend_from_slice(&self.generation.to_be_bytes());
-        bytes.extend_from_slice(&self.parent_node_seed);
-        bytes.extend_from_slice(&self.leaf_node_seed);
+        bytes.extend_from_slice(&self.parent_seed);
+        bytes.extend_from_slice(&self.leaf_seed);
         bytes.extend_from_slice(&self.content_nonce);
         bytes
     }

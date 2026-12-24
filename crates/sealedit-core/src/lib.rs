@@ -5,6 +5,7 @@ pub mod hkdf;
 pub mod kdf;
 pub mod keystore;
 pub mod secret;
+pub mod seed;
 pub mod slot;
 pub mod types;
 

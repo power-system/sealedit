@@ -3,13 +3,13 @@ use sealedit_core::slot::argon2::Argon2Params;
 use sealedit_core::types::{MAX_NODE_DEPTH, MAX_PLAINTEXT_BYTES};
 
 #[test]
-fn node_seed_is_secret_bytes_16() {
+fn seed_is_secret_bytes_16() {
     let seed = SecretBytes::<16>::new([1u8; 16]);
     assert_eq!(seed.as_bytes(), &[1u8; 16]);
 }
 
 #[test]
-fn root_and_node_keys_use_secret_bytes_32() {
+fn root_and_derived_keys_use_secret_bytes_32() {
     let root: SecretBytes<32> = SecretBytes::new([7u8; 32]);
     let node: SecretBytes<32> = root;
     assert_eq!(node.as_bytes(), &[7u8; 32]);

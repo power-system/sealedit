@@ -345,8 +345,8 @@ fn file_header_round_trips_frozen_vectors_byte_for_byte() {
 
     let a = FileHeader::from_bytes(HEADER_V1_A).expect("parse header A");
     assert_eq!(a.generation(), 1);
-    assert_eq!(a.parent_node_seed(), &HEADER_V1_A[17..33]);
-    assert_eq!(a.leaf_node_seed(), &HEADER_V1_A[33..49]);
+    assert_eq!(a.parent_seed(), &HEADER_V1_A[17..33]);
+    assert_eq!(a.leaf_seed(), &HEADER_V1_A[33..49]);
     assert_eq!(a.content_nonce(), &HEADER_V1_A[49..73]);
 
     let b = FileHeader::from_bytes(HEADER_V1_B).expect("parse header B");
