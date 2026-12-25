@@ -27,6 +27,13 @@ serde_json = "1.0.157"
 # CLI
 clap = { version = "4.6.10", features = ["derive"] }
 
+# Platform backends (never a sealedit-core dependency)
+libc = "0.2.192"
+
+# Internal crates
+sealedit-core = { path = "crates/sealedit-core" }
+sealedit-platform = { path = "crates/sealedit-platform" }
+
 # Dev tools (pre-declared for later steps)
 criterion = { version = "0.8.2", default-features = false }
 trybuild = "1.0.128"
@@ -51,6 +58,7 @@ readme = "README.md"
 
 [dependencies]
 clap.workspace = true
+sealedit-platform.workspace = true
 
 [lints]
 workspace = true

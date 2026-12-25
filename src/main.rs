@@ -1,4 +1,5 @@
 use clap::{Parser, Subcommand};
+use sealedit_platform::PlatformCapabilities;
 use std::process::ExitCode;
 
 /// Transparent file encryption with external editor integration.
@@ -19,7 +20,11 @@ enum Command {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    let capabilities = PlatformCapabilities::system();
+    dispatch(cli, &capabilities)
+}
 
+fn dispatch(cli: Cli, _capabilities: &PlatformCapabilities) -> ExitCode {
     match cli.command {
         Command::Edit | Command::RotateRootKey => {
             eprintln!("subcommand not implemented yet");
