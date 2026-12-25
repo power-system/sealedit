@@ -1,14 +1,11 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! External editor specification, spawn rules and tmpdir isolation for `sealedit`.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+pub mod rules;
+pub mod session;
+pub mod spec;
+pub mod tmpdir;
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub use rules::{EditorRule, ValidatedEditor, rule_for_program, validate_spec};
+pub use session::{EditorChild, EditorSession, wait_for_editor};
+pub use spec::{DEFAULT_EDITOR_TIMEOUT, EditorError, EditorSpec};
+pub use tmpdir::EditorTmpdir;

@@ -34,6 +34,9 @@ libc = "0.2.192"
 sealedit-core = { path = "crates/sealedit-core" }
 sealedit-platform = { path = "crates/sealedit-platform" }
 
+# Isolated editor tmpdir
+tempfile = "3.27.0"
+
 # Dev tools (pre-declared for later steps)
 criterion = { version = "0.8.2", default-features = false }
 trybuild = "1.0.128"
