@@ -1,14 +1,9 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! Platform plaintext carriers and editor handoff for `sealedit`.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+#![expect(
+    unsafe_code,
+    reason = "libc memfd_create, fcntl seals and ftruncate FFI calls are confined to sealedit-carrier"
+)]
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+#[cfg(target_os = "linux")]
+pub mod memfd;

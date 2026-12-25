@@ -56,6 +56,18 @@ pub enum Error {
     #[error("failed to lock memory")]
     MlockFailed,
 
+    #[error("plaintext exceeds maximum size: limit {limit} bytes, got {actual} bytes")]
+    PlaintextTooLarge { limit: u64, actual: u64 },
+
+    #[error("plaintext carrier is already sealed")]
+    CarrierSealed,
+
+    #[error("plaintext carrier has not been sealed")]
+    CarrierNotSealed,
+
+    #[error("plaintext carrier readback failed integrity check")]
+    CarrierReadbackMismatch,
+
     #[error("editor timed out")]
     EditorTimeout,
 

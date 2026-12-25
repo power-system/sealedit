@@ -439,6 +439,12 @@ version = "0.0.1"
 [[package]]
 name = "sealedit-carrier"
 version = "0.0.1"
+dependencies = [
+ "libc",
+ "sealedit-core",
+ "sha2",
+ "zeroize",
+]
 
 [[package]]
 name = "sealedit-core"
