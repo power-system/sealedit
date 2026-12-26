@@ -1,4 +1,5 @@
 use clap::{Parser, Subcommand};
+use sealedit::edit::{self, EditArgs};
 use sealedit_platform::PlatformCapabilities;
 use std::process::ExitCode;
 
@@ -13,7 +14,7 @@ struct Cli {
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Edit an encrypted file using an external editor.
-    Edit,
+    Edit(EditArgs),
     /// Rotate the root key across a keystore.
     RotateRootKey,
 }
@@ -24,9 +25,16 @@ fn main() -> ExitCode {
     dispatch(cli, &capabilities)
 }
 
-fn dispatch(cli: Cli, _capabilities: &PlatformCapabilities) -> ExitCode {
+fn dispatch(cli: Cli, capabilities: &PlatformCapabilities) -> ExitCode {
     match cli.command {
-        Command::Edit | Command::RotateRootKey => {
+        Command::Edit(args) => match edit::run(args, capabilities) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("edit failed: {err}");
+                ExitCode::FAILURE
+            }
+        },
+        Command::RotateRootKey => {
             eprintln!("subcommand not implemented yet");
             ExitCode::FAILURE
         }
@@ -56,8 +64,10 @@ mod tests {
 
     #[test]
     fn parses_subcommands() {
-        let cli = Cli::try_parse_from(["sealedit", "edit"]).expect("edit parses");
-        assert!(matches!(cli.command, Command::Edit));
+        let cli =
+            Cli::try_parse_from(["sealedit", "edit", "secret.sedit", "--keystore", "keys.bin"])
+                .expect("edit parses");
+        assert!(matches!(cli.command, Command::Edit(_)));
         let cli = Cli::try_parse_from(["sealedit", "rotate-root-key"]).expect("rotation parses");
         assert!(matches!(cli.command, Command::RotateRootKey));
     }
@@ -66,5 +76,22 @@ mod tests {
     fn rejects_unknown_subcommand() {
         let err = Cli::try_parse_from(["sealedit", "unknown"]).expect_err("unknown rejected");
         assert_eq!(err.kind(), ErrorKind::InvalidSubcommand);
+    }
+
+    #[test]
+    fn parses_edit_with_file_and_keystore() {
+        let cli = Cli::try_parse_from([
+            "sealedit",
+            "edit",
+            "secret.sedit",
+            "--keystore",
+            "keystore.bin",
+        ])
+        .expect("edit with file and keystore parses");
+        assert!(matches!(cli.command, Command::Edit(_)));
+
+        let err = Cli::try_parse_from(["sealedit", "edit", "secret.sedit"])
+            .expect_err("edit without keystore must be rejected");
+        assert_eq!(err.kind(), ErrorKind::MissingRequiredArgument);
     }
 }

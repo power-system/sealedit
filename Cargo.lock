@@ -476,7 +476,11 @@ name = "sealedit"
 version = "0.0.1"
 dependencies = [
  "clap",
+ "sealedit-carrier",
+ "sealedit-core",
+ "sealedit-editor",
  "sealedit-platform",
+ "tempfile",
 ]
 
 [[package]]

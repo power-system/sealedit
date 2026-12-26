@@ -33,6 +33,8 @@ libc = "0.2.192"
 # Internal crates
 sealedit-core = { path = "crates/sealedit-core" }
 sealedit-platform = { path = "crates/sealedit-platform" }
+sealedit-carrier = { path = "crates/sealedit-carrier" }
+sealedit-editor = { path = "crates/sealedit-editor" }
 
 # Isolated editor tmpdir
 tempfile = "3.27.0"
@@ -61,7 +63,13 @@ readme = "README.md"
 
 [dependencies]
 clap.workspace = true
+sealedit-core.workspace = true
 sealedit-platform.workspace = true
+sealedit-carrier.workspace = true
+sealedit-editor.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

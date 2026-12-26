@@ -4,10 +4,12 @@
 //! carrier. Once editing finishes, the descriptor is sealed against writes and
 //! resizing before readback.
 
+use std::ffi::CString;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
@@ -19,6 +21,8 @@ use sealedit_core::types::MAX_PLAINTEXT_BYTES;
 
 const CHUNK_LEN: usize = 64 * 1024;
 const DIGEST_LEN: usize = 32;
+
+static NEXT_CARRIER_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Bounded plaintext carrier backed by a `memfd_create` descriptor.
 ///
@@ -35,13 +39,18 @@ pub struct MemfdCarrier {
 impl MemfdCarrier {
     /// Create an empty, sealable anonymous memory file.
     pub fn new() -> Result<Self> {
-        // SAFETY: `c"sealedit-plaintext"` is a valid NUL-terminated C string
-        // and `memfd_create` only reads it for the duration of the call.
+        // A unique memfd name keeps editor-derived artifacts such as Vim swap
+        // files from colliding across concurrent edit sessions.
+        let name = CString::new(format!(
+            "sealedit-plaintext-{}-{}",
+            std::process::id(),
+            NEXT_CARRIER_ID.fetch_add(1, Ordering::Relaxed)
+        ))
+        .expect("memfd name contains no NUL bytes");
+        // SAFETY: `name` is a valid NUL-terminated C string and
+        // `memfd_create` only reads it for the duration of the call.
         let fd = unsafe {
-            libc::memfd_create(
-                c"sealedit-plaintext".as_ptr(),
-                libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING,
-            )
+            libc::memfd_create(name.as_ptr(), libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING)
         };
         if fd < 0 {
             return Err(Error::Io(std::io::Error::last_os_error()));
@@ -207,6 +216,18 @@ mod tests {
     use sealedit_core::error::Error;
     use sealedit_core::secret::SecretBytes;
     use sealedit_core::types::MAX_PLAINTEXT_BYTES;
+
+    #[test]
+    fn carriers_receive_distinct_memfd_names() {
+        let first = MemfdCarrier::new().expect("first carrier");
+        let second = MemfdCarrier::new().expect("second carrier");
+
+        assert_ne!(first.editor_path(), second.editor_path());
+        let first_name = std::fs::read_link(first.editor_path()).expect("first link");
+        let second_name = std::fs::read_link(second.editor_path()).expect("second link");
+        assert_ne!(first_name, second_name);
+        assert!(first_name.to_string_lossy().contains("sealedit-plaintext-"));
+    }
 
     #[test]
     fn exact_max_plaintext_boundary_is_accepted_and_next_byte_rejected() {
