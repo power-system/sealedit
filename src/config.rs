@@ -1,10 +1,9 @@
 //! Configuration file schema for a sealedit installation.
 //!
-//! The config records the keystore location and the parent-child relationships
-//! between 16-byte seeds used by [`ConfigSeedTree`]. Seeds are encoded as
-//! standard base64 strings.
+//! The config records the keystore location, the default editor command and
+//! the parent-child relationships between 16-byte seeds used by
+//! [`ConfigSeedTree`]. Seeds are encoded as standard base64 strings.
 
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -32,6 +31,9 @@ pub struct Config {
     pub default_seed: String,
     /// Parent-child seed links loaded into [`ConfigSeedTree`].
     pub seed_paths: Vec<SeedPathEntry>,
+    /// Default external editor command, or `None` to use environment variables.
+    #[serde(default)]
+    pub default_editor: Option<String>,
 }
 
 /// One recorded parent-child link in the seed tree.
@@ -53,7 +55,14 @@ impl Config {
             keystore,
             default_seed: seed.clone(),
             seed_paths: vec![SeedPathEntry { seed, parent: None }],
+            default_editor: None,
         }
+    }
+
+    /// Set the default editor command recorded in `config.json`.
+    pub fn with_default_editor(mut self, editor: Option<String>) -> Self {
+        self.default_editor = editor;
+        self
     }
 
     /// Encode the config as pretty-printed JSON with a trailing newline.
@@ -75,7 +84,7 @@ impl Config {
 
     /// Load and validate a config file from `path`.
     pub fn load(path: &Path) -> Result<Self> {
-        Self::decode(&fs::read(path)?)
+        Self::decode(&crate::read_file(path)?)
     }
 
     /// Decode the default seed.
@@ -157,6 +166,26 @@ mod tests {
             sealedit_core::seed::SeedParent::Root
         );
         assert_eq!(CONFIG_FILE_NAME, "config.json");
+    }
+
+    #[test]
+    fn default_editor_round_trips_and_legacy_configs_decode_as_none() {
+        let seed = [0x42u8; 16];
+        let config = Config::new("/tmp/keystore.bin".into(), seed)
+            .with_default_editor(Some("vim -u NONE".into()));
+
+        let encoded = config.encode().expect("encode config");
+        assert_eq!(
+            Config::decode(encoded.as_bytes()).expect("decode config"),
+            config
+        );
+
+        let encoded_seed = base64::engine::general_purpose::STANDARD.encode(seed);
+        let legacy = format!(
+            "{{\"keystore\":\"/tmp/keystore.bin\",\"default_seed\":\"{encoded_seed}\",\"seed_paths\":[{{\"seed\":\"{encoded_seed}\"}}]}}"
+        );
+        let decoded = Config::decode(legacy.as_bytes()).expect("legacy config decodes");
+        assert_eq!(decoded.default_editor, None);
     }
 
     #[test]

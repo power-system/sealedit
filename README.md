@@ -5,14 +5,20 @@ Transparent file encryption with external editor integration.
 ## Usage
 
 ```sh
-# Password is read from stdin; editor comes from SEALEDIT_EDITOR, VISUAL, or EDITOR.
-printf '%s\n' 'your-password' | sealedit edit secret.sedit --keystore keystore.bin
+# Initialize once: creates config.json (with default_editor) and keystore.bin
+# in the OS config directory / sealedit.
+sealedit init
 
-# Or pass a password file and an explicit terminal editor.
-sealedit edit secret.sedit --keystore keystore.bin \
-  --password-file password.txt --editor "vim -u NONE"
+# Edit an encrypted file (or create it if it does not exist): password is
+# prompted without terminal echo, and the editor comes from config.json's
+# default_editor (falling back to SEALEDIT_EDITOR, VISUAL, or EDITOR).
+sealedit edit secret.sedit
+
+# Override the configured editor for one edit.
+sealedit edit secret.sedit --editor "vim -u NONE"
 ```
 
-`edit` unlocks the root key from the keystore, decrypts into a memfd-backed carrier
-for the external editor, then re-encrypts with a fresh nonce and incremented
-generation. The editor process never sees key material.
+`edit` loads the keystore and seed tree from `config.json`, unlocks the root
+key, decrypts into a memfd-backed carrier for the external editor, then
+re-encrypts with a fresh nonce and incremented generation. The editor process
+never sees key material.

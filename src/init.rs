@@ -14,10 +14,12 @@ use sealedit_core::slot::{
     ARGON2_KEY_LEN, ARGON2_SLOT_TYPE, Argon2Params, Argon2Slot, Argon2SlotAad, RegistrySlot,
     SlotHeader,
 };
+use sealedit_editor::{EditorError, EditorSpec};
 use sealedit_platform::PlatformCapabilities;
 use zeroize::Zeroize;
 
 use crate::config::{CONFIG_FILE_NAME, Config, KEYSTORE_FILE_NAME};
+use crate::edit::map_editor_error;
 
 /// Default subdirectory name under the OS config directory.
 const DEFAULT_DIR_NAME: &str = "sealedit";
@@ -46,18 +48,59 @@ pub fn default_config_dir() -> Result<PathBuf> {
 
 /// Run `init` with the interactive no-echo terminal password prompt.
 pub fn run(args: InitArgs, capabilities: &PlatformCapabilities) -> Result<()> {
-    init_with_prompt(args.dir.as_deref(), capabilities, |prompt| {
-        rpassword::prompt_password(prompt).map_err(Error::Io)
-    })
+    let default_editor = default_editor_for_config()?;
+    init_with_prompt_and_editor(
+        args.dir.as_deref(),
+        capabilities,
+        default_editor,
+        |prompt| rpassword::prompt_password(prompt).map_err(Error::Io),
+    )
 }
 
-/// Run `init` with an injectable password prompt.
-///
-/// Production supplies `rpassword::prompt_password` for no-echo terminal
-/// input; tests supply a deterministic prompt reader.
+/// Choose the initial `default_editor` from the environment, falling back to
+/// `vim` only when no editor variable is set. A set-but-rejected editor fails
+/// rather than being silently replaced.
+fn default_editor_for_config() -> Result<Option<String>> {
+    match EditorSpec::from_env() {
+        Ok(spec) => default_editor_from_spec(spec).map(Some),
+        Err(EditorError::EmptySpec) => Ok(Some("vim".to_owned())),
+        Err(err) => Err(map_editor_error(err)),
+    }
+}
+
+/// Validate an editor spec against the editor rule table and serialize it as
+/// a whitespace-separated command for `config.json`.
+fn default_editor_from_spec(spec: EditorSpec) -> Result<String> {
+    sealedit_editor::rules::validate_spec(&spec).map_err(map_editor_error)?;
+    let mut command = spec.program.to_string_lossy().into_owned();
+    for arg in &spec.args {
+        command.push(' ');
+        command.push_str(&arg.to_string_lossy());
+    }
+    Ok(command)
+}
+
+/// Run `init` with an injectable password prompt and the `vim` default editor.
 pub fn init_with_prompt<P>(
     dir: Option<&Path>,
     capabilities: &PlatformCapabilities,
+    prompt: P,
+) -> Result<()>
+where
+    P: FnMut(&str) -> Result<String>,
+{
+    init_with_prompt_and_editor(dir, capabilities, Some("vim".to_owned()), prompt)
+}
+
+/// Run `init` with an injectable password prompt and a caller-supplied default
+/// editor for `config.json`.
+///
+/// Production supplies `rpassword::prompt_password` for no-echo terminal
+/// input; tests supply a deterministic prompt reader.
+pub fn init_with_prompt_and_editor<P>(
+    dir: Option<&Path>,
+    capabilities: &PlatformCapabilities,
+    default_editor: Option<String>,
     mut prompt: P,
 ) -> Result<()>
 where
@@ -106,7 +149,7 @@ where
 
         let keystore_path = config_dir.join(KEYSTORE_FILE_NAME);
         write_private_file(&keystore_path, &keystore.to_bytes())?;
-        let config = Config::new(keystore_path, default_seed);
+        let config = Config::new(keystore_path, default_seed).with_default_editor(default_editor);
         let config_path = config_dir.join(CONFIG_FILE_NAME);
         write_private_file(&config_path, config.encode()?.as_bytes())?;
 
@@ -253,6 +296,7 @@ mod tests {
 
         let config = Config::load(&config_dir.join(CONFIG_FILE_NAME)).expect("load config");
         assert_eq!(config.keystore, config_dir.join(KEYSTORE_FILE_NAME));
+        assert_eq!(config.default_editor.as_deref(), Some("vim"));
         assert_eq!(config.seed_paths.len(), 1);
         assert_eq!(config.seed_paths[0].seed, config.default_seed);
         assert!(config.seed_paths[0].parent.is_none());
@@ -261,6 +305,38 @@ mod tests {
             config.seed_tree().expect("seed tree").parent_of(&seed),
             SeedParent::Root
         );
+    }
+
+    #[test]
+    fn default_editor_from_spec_rejects_disallowed_editors_and_preserves_args() {
+        let rejected = EditorSpec::parse("code").expect("parse GUI spec");
+        assert!(default_editor_from_spec(rejected).is_err());
+
+        let shell = EditorSpec::parse("sh").expect("parse shell spec");
+        assert!(default_editor_from_spec(shell).is_err());
+
+        let vim = EditorSpec::parse("vim -u NONE").expect("parse vim spec");
+        assert_eq!(
+            default_editor_from_spec(vim).expect("allowed editor serializes"),
+            "vim -u NONE"
+        );
+    }
+
+    #[test]
+    fn init_persists_default_editor_in_config() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let config_dir = dir.path().join("sealedit");
+
+        init_with_prompt_and_editor(
+            Some(&config_dir),
+            &PlatformCapabilities::system(),
+            Some("nano".into()),
+            fixed_prompt("correct horse"),
+        )
+        .expect("init succeeds");
+
+        let config = Config::load(&config_dir.join(CONFIG_FILE_NAME)).expect("load config");
+        assert_eq!(config.default_editor.as_deref(), Some("nano"));
     }
 
     #[test]

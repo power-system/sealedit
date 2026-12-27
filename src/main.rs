@@ -83,9 +83,7 @@ mod tests {
         assert!(
             matches!(cli.command, Command::Init(ref args) if args.dir.as_deref() == Some(Path::new("/tmp/sealedit")))
         );
-        let cli =
-            Cli::try_parse_from(["sealedit", "edit", "secret.sedit", "--keystore", "keys.bin"])
-                .expect("edit parses");
+        let cli = Cli::try_parse_from(["sealedit", "edit", "secret.sedit"]).expect("edit parses");
         assert!(matches!(cli.command, Command::Edit(_)));
         let cli = Cli::try_parse_from(["sealedit", "rotate-root-key"]).expect("rotation parses");
         assert!(matches!(cli.command, Command::RotateRootKey));
@@ -98,19 +96,25 @@ mod tests {
     }
 
     #[test]
-    fn parses_edit_with_file_and_keystore() {
-        let cli = Cli::try_parse_from([
-            "sealedit",
-            "edit",
-            "secret.sedit",
-            "--keystore",
-            "keystore.bin",
-        ])
-        .expect("edit with file and keystore parses");
-        assert!(matches!(cli.command, Command::Edit(_)));
+    fn parses_edit_with_file_and_optional_editor() {
+        let cli = Cli::try_parse_from(["sealedit", "edit", "secret.sedit"]).expect("edit parses");
+        assert!(
+            matches!(cli.command, Command::Edit(ref args) if args.editor.is_none()
+                && args.file == Path::new("secret.sedit"))
+        );
+        let cli = Cli::try_parse_from(["sealedit", "edit", "secret.sedit", "--editor", "nano"])
+            .expect("edit with editor parses");
+        assert!(
+            matches!(cli.command, Command::Edit(ref args) if args.editor.as_deref() == Some("nano"))
+        );
+    }
 
-        let err = Cli::try_parse_from(["sealedit", "edit", "secret.sedit"])
-            .expect_err("edit without keystore must be rejected");
-        assert_eq!(err.kind(), ErrorKind::MissingRequiredArgument);
+    #[test]
+    fn cli_rejects_removed_edit_flags() {
+        for flag in ["--keystore", "--password-file"] {
+            let err = Cli::try_parse_from(["sealedit", "edit", "secret.sedit", flag, "value"])
+                .expect_err("removed flag must be rejected");
+            assert_eq!(err.kind(), ErrorKind::UnknownArgument, "flag {flag}");
+        }
     }
 }

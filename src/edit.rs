@@ -2,7 +2,7 @@
 //! re-encryption with a fresh nonce and incremented generation.
 
 use std::fs::{self, OpenOptions};
-use std::io::{self, BufRead, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::id as process_id;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,16 +12,25 @@ use sealedit_carrier::memfd::MemfdCarrier;
 use sealedit_core::carrier::Carrier;
 use sealedit_core::content::{ContentAead, aead_from_id, nonce_len};
 use sealedit_core::error::{Error, Result};
-use sealedit_core::header::{FileHeader, HEADER_PREFIX_LEN};
+use sealedit_core::header::{FileHeader, HEADER_PREFIX_LEN, SEED_LEN};
 use sealedit_core::hkdf::{derive_node_key, walk_tree};
 use sealedit_core::keystore::Keystore;
 use sealedit_core::secret::{SecretBuf, SecretBytes, SecretStr};
-use sealedit_core::seed::ConfigSeedTree;
 use sealedit_core::slot::{ARGON2_KEY_LEN, Slot};
 use sealedit_editor::{EditorError, EditorSession, EditorSpec};
 use sealedit_platform::PlatformCapabilities;
+use sealedit_platform::filelock::FileLock;
+
+use crate::config::{CONFIG_FILE_NAME, Config};
+use crate::init::default_config_dir;
 
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
+
+/// Content AEAD used when creating a new encrypted file.
+const NEW_FILE_AEAD_ID: u8 = 0x01;
+
+/// Initial generation written when creating a new encrypted file.
+const INITIAL_GENERATION: u64 = 1;
 
 /// Arguments for the `edit` subcommand.
 #[derive(Debug, Args)]
@@ -29,30 +38,53 @@ pub struct EditArgs {
     /// Encrypted file to edit.
     pub file: PathBuf,
 
-    /// Keystore holding the password-wrapped root key.
-    #[arg(long)]
-    pub keystore: PathBuf,
-
-    /// Read the password from this file instead of standard input.
-    #[arg(long)]
-    pub password_file: Option<PathBuf>,
-
-    /// External editor command (defaults to SEALEDIT_EDITOR, VISUAL or EDITOR).
+    /// External editor command (defaults to config `default_editor`, then
+    /// SEALEDIT_EDITOR, VISUAL or EDITOR).
     #[arg(long)]
     pub editor: Option<String>,
 }
 
-/// Run the `edit` subcommand with injected platform capabilities.
+/// Run the `edit` subcommand with a secure no-echo password prompt.
 pub fn run(args: EditArgs, capabilities: &PlatformCapabilities) -> Result<()> {
-    let password = read_password(args.password_file.as_deref())?;
-    let editor = match args.editor {
-        Some(spec) => EditorSpec::parse(&spec).map_err(map_editor_error)?,
-        None => EditorSpec::from_env().map_err(map_editor_error)?,
-    };
+    run_with_prompt(&args, capabilities, || {
+        rpassword::prompt_password("Password: ").map_err(Error::Io)
+    })
+}
 
-    edit_with_editor(
+/// Run the `edit` subcommand with an injectable password prompt.
+///
+/// Production supplies `rpassword::prompt_password` for no-echo terminal
+/// input; tests supply a deterministic password source.
+pub fn run_with_prompt<P>(
+    args: &EditArgs,
+    capabilities: &PlatformCapabilities,
+    prompt: P,
+) -> Result<()>
+where
+    P: FnMut() -> Result<String>,
+{
+    let config_path = default_config_dir()?.join(CONFIG_FILE_NAME);
+    run_with_config_and_prompt(args, &config_path, capabilities, prompt)
+}
+
+/// Run `edit` from an explicit config file path with an injectable password
+/// prompt, so callers can test config loading without global environment state.
+pub fn run_with_config_and_prompt<P>(
+    args: &EditArgs,
+    config_path: &Path,
+    capabilities: &PlatformCapabilities,
+    mut prompt: P,
+) -> Result<()>
+where
+    P: FnMut() -> Result<String>,
+{
+    let config = Config::load(config_path)?;
+    let editor = resolve_editor(args.editor.as_deref(), config.default_editor.as_deref())?;
+    let password = SecretStr::new(prompt()?);
+
+    edit_with_config(
         &args.file,
-        &args.keystore,
+        &config,
         &password,
         editor,
         capabilities,
@@ -63,14 +95,29 @@ pub fn run(args: EditArgs, capabilities: &PlatformCapabilities) -> Result<()> {
     )
 }
 
+/// Resolve the editor from `--editor`, config `default_editor` or environment
+/// variables. An explicitly selected source is validated against the editor
+/// rule table without falling back to another source.
+fn resolve_editor(cli_editor: Option<&str>, config_editor: Option<&str>) -> Result<EditorSpec> {
+    let spec = if let Some(command) = cli_editor {
+        EditorSpec::parse(command).map_err(map_editor_error)?
+    } else if let Some(command) = config_editor {
+        EditorSpec::parse(command).map_err(map_editor_error)?
+    } else {
+        EditorSpec::from_env().map_err(map_editor_error)?
+    };
+    sealedit_editor::rules::validate_spec(&spec).map_err(map_editor_error)?;
+    Ok(spec)
+}
+
 /// Execute one full edit session with a caller-supplied editor driver.
 ///
 /// The driver receives the validated [`EditorSession`] and the carrier link
 /// path inside the session's isolated tmpdir. Production supplies an editor
 /// process spawn; tests supply a deterministic carrier rewrite.
-pub fn edit_with_editor<E>(
+pub fn edit_with_config<E>(
     file: &Path,
-    keystore_path: &Path,
+    config: &Config,
     password: &SecretStr,
     editor: EditorSpec,
     capabilities: &PlatformCapabilities,
@@ -81,29 +128,61 @@ where
 {
     // Hold the sidecar lock across the whole session, including the final
     // rename, so another process cannot edit the same file concurrently.
-    let _lock = capabilities.try_lock_file(sidecar_lock_path(file))?;
+    let _lock = SidecarLock::acquire(capabilities, file)?;
 
     password.with_password(|text| capabilities.memory_locker().lock(text.as_bytes()))?;
 
-    let keystore_bytes = fs::read(keystore_path)?;
+    let keystore_bytes = crate::read_file(&config.keystore)?;
     let keystore = Keystore::from_bytes(&keystore_bytes)?;
     let root_key = unlock_root_key(&keystore, password)?;
     capabilities.memory_locker().lock(root_key.as_bytes())?;
 
-    let file_bytes = fs::read(file)?;
-    let (header, aad, body) = split_file(&file_bytes)?;
-    let aead = aead_from_id(header.aead_id())?;
+    let existing = match fs::read(file) {
+        Ok(bytes) => Some(bytes),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+        Err(err) => return Err(crate::io_error_with_path(file, err)),
+    };
 
-    let mut tree = ConfigSeedTree::new();
-    tree.insert(*header.parent_seed(), None);
-    let parent_key = walk_tree(&root_key, &tree, header.parent_seed())?;
-    let content_key = derive_node_key(&parent_key, header.leaf_seed());
-    capabilities.memory_locker().lock(content_key.as_bytes())?;
+    let tree = config.seed_tree()?;
+    let content_key;
+    let mut carrier;
+    let (next_generation, parent_seed, leaf_seed, aead_id) = match existing {
+        Some(file_bytes) => {
+            let (header, aad, body) = split_file(&file_bytes)?;
+            let aead = aead_from_id(header.aead_id())?;
+            let parent_key = walk_tree(&root_key, &tree, header.parent_seed())?;
+            content_key = derive_node_key(&parent_key, header.leaf_seed());
+            capabilities.memory_locker().lock(content_key.as_bytes())?;
 
-    let plaintext = aead.decrypt(&content_key, header.content_nonce(), aad, body)?;
-    let mut carrier = MemfdCarrier::new()?;
-    carrier.write_plaintext(plaintext.as_slice())?;
-    drop(plaintext);
+            let plaintext = aead.decrypt(&content_key, header.content_nonce(), aad, body)?;
+            carrier = MemfdCarrier::new()?;
+            carrier.write_plaintext(plaintext.as_slice())?;
+            drop(plaintext);
+
+            let next_generation = header.generation().checked_add(1).ok_or_else(|| {
+                Error::Io(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "file generation overflow",
+                ))
+            })?;
+            (
+                next_generation,
+                *header.parent_seed(),
+                *header.leaf_seed(),
+                header.aead_id(),
+            )
+        }
+        None => {
+            let parent_seed = config.default_seed()?;
+            let parent_key = walk_tree(&root_key, &tree, &parent_seed)?;
+            let mut leaf_seed = [0u8; SEED_LEN];
+            rand::fill(&mut leaf_seed);
+            content_key = derive_node_key(&parent_key, &leaf_seed);
+            capabilities.memory_locker().lock(content_key.as_bytes())?;
+            carrier = MemfdCarrier::new()?;
+            (INITIAL_GENERATION, parent_seed, leaf_seed, NEW_FILE_AEAD_ID)
+        }
+    };
 
     let session = EditorSession::new(&editor).map_err(map_editor_error)?;
     let child_target = carrier_target_for_child(&carrier);
@@ -115,18 +194,13 @@ where
     let edited = carrier.seal_and_readback()?;
     drop(carrier);
 
-    let next_generation = header.generation().checked_add(1).ok_or_else(|| {
-        Error::Io(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "file generation overflow",
-        ))
-    })?;
+    let aead = aead_from_id(aead_id)?;
     let nonce = aead.random_nonce();
     let new_header = FileHeader::new(
-        header.aead_id(),
+        aead_id,
         next_generation,
-        *header.parent_seed(),
-        *header.leaf_seed(),
+        parent_seed,
+        leaf_seed,
         nonce.clone(),
     )?;
     let new_aad = new_header.to_bytes();
@@ -143,23 +217,7 @@ where
     Ok(())
 }
 
-fn read_password(password_file: Option<&Path>) -> Result<SecretStr> {
-    let mut line = String::new();
-    match password_file {
-        Some(path) => {
-            io::BufReader::new(fs::File::open(path)?).read_line(&mut line)?;
-        }
-        None => {
-            io::stdin().lock().read_line(&mut line)?;
-        }
-    }
-    while line.ends_with('\n') || line.ends_with('\r') {
-        line.pop();
-    }
-    Ok(SecretStr::new(line))
-}
-
-fn map_editor_error(err: EditorError) -> Error {
+pub(crate) fn map_editor_error(err: EditorError) -> Error {
     match err {
         EditorError::Core(err) => err,
         other => Error::Io(io::Error::other(other)),
@@ -208,6 +266,32 @@ fn split_file(bytes: &[u8]) -> Result<(FileHeader, &[u8], &[u8])> {
         actual: bytes.len(),
     })?;
     Ok((header, aad, body))
+}
+
+/// Exclusive sidecar lock that removes its lock file when the session ends.
+///
+/// The file is unlinked in `Drop` while the lock descriptor is still held;
+/// `FileLock` is dropped after the `Drop` body returns.
+struct SidecarLock {
+    path: PathBuf,
+    _lock: FileLock,
+}
+
+impl SidecarLock {
+    fn acquire(capabilities: &PlatformCapabilities, file: &Path) -> Result<Self> {
+        let path = sidecar_lock_path(file);
+        let lock = capabilities.try_lock_file(&path).map_err(|err| match err {
+            Error::Io(io_err) => crate::io_error_with_path(file, io_err),
+            other => other,
+        })?;
+        Ok(Self { path, _lock: lock })
+    }
+}
+
+impl Drop for SidecarLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
 }
 
 /// Sidecar lock path that survives atomic replacement of `file`.
