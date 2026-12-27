@@ -219,6 +219,26 @@ fn tempdir_is_private_and_removed_on_drop() {
 
 #[cfg(unix)]
 #[test]
+fn named_carrier_link_uses_requested_filename_and_rejects_traversal() {
+    let tmpdir = EditorTmpdir::new().expect("create isolated tmpdir");
+    let carrier = Path::new("/proc/self/fd/7");
+    let link = tmpdir
+        .carrier_link_named(carrier, "notes.md")
+        .expect("create named carrier link");
+    assert_eq!(
+        link.file_name().and_then(|name| name.to_str()),
+        Some("notes.md")
+    );
+    assert_eq!(fs::read_link(&link).expect("read carrier link"), carrier);
+
+    let err = tmpdir
+        .carrier_link_named(carrier, "../escape")
+        .expect_err("path traversal must be rejected");
+    assert!(err.to_string().contains("single file name"));
+}
+
+#[cfg(unix)]
+#[test]
 fn spawn_clears_environment_and_isolates_tmpdir_and_cwd() {
     let probe_dir = EditorTmpdir::new().expect("create probe dir");
     let editor_path = probe_dir.path().join("nano");

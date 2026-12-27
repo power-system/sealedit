@@ -104,6 +104,15 @@ impl EditorSession {
         self.tmpdir.carrier_link(carrier_path)
     }
 
+    /// Create a carrier path named `file_name` inside the isolated tmpdir.
+    pub fn carrier_link_named(
+        &self,
+        carrier_path: &Path,
+        file_name: &str,
+    ) -> Result<PathBuf, EditorError> {
+        self.tmpdir.carrier_link_named(carrier_path, file_name)
+    }
+
     /// Build the editor command with isolated environment and carrier argument.
     ///
     /// A `{file}` argument is replaced with `carrier_path`; otherwise the

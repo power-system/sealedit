@@ -29,6 +29,9 @@ static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
 /// Content AEAD used when creating a new encrypted file.
 const NEW_FILE_AEAD_ID: u8 = 0x01;
 
+/// Suffix required on encrypted files and stripped from editor-facing names.
+const SEALED_SUFFIX: &str = ".sealed";
+
 /// Initial generation written when creating a new encrypted file.
 const INITIAL_GENERATION: u64 = 1;
 
@@ -115,6 +118,9 @@ fn resolve_editor(cli_editor: Option<&str>, config_editor: Option<&str>) -> Resu
 /// The driver receives the validated [`EditorSession`] and the carrier link
 /// path inside the session's isolated tmpdir. Production supplies an editor
 /// process spawn; tests supply a deterministic carrier rewrite.
+///
+/// After a successful edit, a target whose basename lacks `.sealed` is renamed
+/// to `<name>.sealed`; the editor sees the basename with `.sealed` stripped.
 pub fn edit_with_config<E>(
     file: &Path,
     config: &Config,
@@ -126,9 +132,16 @@ pub fn edit_with_config<E>(
 where
     E: FnOnce(&EditorSession, &Path) -> Result<()>,
 {
+    let sealed_path = sealed_path_for(file);
+    let mut migration_source = if sealed_path.as_path() != file {
+        Some(file.to_path_buf())
+    } else {
+        None
+    };
+
     // Hold the sidecar lock across the whole session, including the final
     // rename, so another process cannot edit the same file concurrently.
-    let _lock = SidecarLock::acquire(capabilities, file)?;
+    let _lock = SidecarLock::acquire(capabilities, &sealed_path)?;
 
     password.with_password(|text| capabilities.memory_locker().lock(text.as_bytes()))?;
 
@@ -139,11 +152,29 @@ where
 
     let existing = match fs::read(file) {
         Ok(bytes) => Some(bytes),
+        Err(err) if err.kind() == io::ErrorKind::NotFound && migration_source.is_some() => {
+            match fs::read(&sealed_path) {
+                Ok(bytes) => {
+                    migration_source = None;
+                    Some(bytes)
+                }
+                Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+                Err(err) => return Err(crate::io_error_with_path(&sealed_path, err)),
+            }
+        }
         Err(err) if err.kind() == io::ErrorKind::NotFound => None,
         Err(err) => return Err(crate::io_error_with_path(file, err)),
     };
 
+    if migration_source.is_some() && sealed_path.exists() {
+        return Err(crate::io_error_with_path(
+            &sealed_path,
+            io::Error::new(io::ErrorKind::AlreadyExists, "sealed target already exists"),
+        ));
+    }
+
     let tree = config.seed_tree()?;
+    let editor_file_name = editor_file_name(file);
     let content_key;
     let mut carrier;
     let (next_generation, parent_seed, leaf_seed, aead_id) = match existing {
@@ -155,7 +186,7 @@ where
             capabilities.memory_locker().lock(content_key.as_bytes())?;
 
             let plaintext = aead.decrypt(&content_key, header.content_nonce(), aad, body)?;
-            carrier = MemfdCarrier::new()?;
+            carrier = MemfdCarrier::new_named(editor_file_name)?;
             carrier.write_plaintext(plaintext.as_slice())?;
             drop(plaintext);
 
@@ -179,7 +210,7 @@ where
             rand::fill(&mut leaf_seed);
             content_key = derive_node_key(&parent_key, &leaf_seed);
             capabilities.memory_locker().lock(content_key.as_bytes())?;
-            carrier = MemfdCarrier::new()?;
+            carrier = MemfdCarrier::new_named(editor_file_name)?;
             (INITIAL_GENERATION, parent_seed, leaf_seed, NEW_FILE_AEAD_ID)
         }
     };
@@ -187,7 +218,7 @@ where
     let session = EditorSession::new(&editor).map_err(map_editor_error)?;
     let child_target = carrier_target_for_child(&carrier);
     let carrier_link = session
-        .carrier_link(&child_target)
+        .carrier_link_named(&child_target, editor_file_name)
         .map_err(map_editor_error)?;
     drive_editor(&session, &carrier_link)?;
 
@@ -207,7 +238,14 @@ where
     let new_body = aead.encrypt(&content_key, &nonce, &new_aad, edited.as_slice())?;
     drop(edited);
 
-    write_replacement(file, &new_aad, &new_body)?;
+    write_replacement(&sealed_path, &new_aad, &new_body)?;
+    if let Some(source) = migration_source {
+        match fs::remove_file(&source) {
+            Ok(()) => {}
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(crate::io_error_with_path(&source, err)),
+        }
+    }
 
     capabilities
         .memory_locker()
@@ -299,6 +337,34 @@ fn sidecar_lock_path(file: &Path) -> PathBuf {
     let mut name = file.as_os_str().to_os_string();
     name.push(".lock");
     PathBuf::from(name)
+}
+
+/// Return the encrypted path, appending `.sealed` when it is missing.
+fn sealed_path_for(file: &Path) -> PathBuf {
+    let has_suffix = file
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.ends_with(SEALED_SUFFIX));
+    if has_suffix {
+        return file.to_path_buf();
+    }
+    let mut sealed = file.as_os_str().to_os_string();
+    sealed.push(SEALED_SUFFIX);
+    PathBuf::from(sealed)
+}
+
+/// Editor-facing basename with the trailing `.sealed` suffix stripped.
+fn editor_file_name(file: &Path) -> &str {
+    let name = file
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("plaintext");
+    let stripped = name.strip_suffix(SEALED_SUFFIX).unwrap_or(name);
+    if stripped.is_empty() {
+        "plaintext"
+    } else {
+        stripped
+    }
 }
 
 /// Path an editor process can open to reach the CLOEXEC memfd.

@@ -39,14 +39,15 @@ pub struct MemfdCarrier {
 impl MemfdCarrier {
     /// Create an empty, sealable anonymous memory file.
     pub fn new() -> Result<Self> {
-        // A unique memfd name keeps editor-derived artifacts such as Vim swap
-        // files from colliding across concurrent edit sessions.
-        let name = CString::new(format!(
-            "sealedit-plaintext-{}-{}",
-            std::process::id(),
-            NEXT_CARRIER_ID.fetch_add(1, Ordering::Relaxed)
-        ))
-        .expect("memfd name contains no NUL bytes");
+        Self::new_named("plaintext")
+    }
+
+    /// Create an empty, sealable anonymous memory file for `editor_name`.
+    ///
+    /// The memfd name includes the editor-facing filename while retaining the
+    /// PID and a per-process counter so concurrent sessions stay distinct.
+    pub fn new_named(editor_name: &str) -> Result<Self> {
+        let name = memfd_name(editor_name);
         // SAFETY: `name` is a valid NUL-terminated C string and
         // `memfd_create` only reads it for the duration of the call.
         let fd = unsafe {
@@ -205,6 +206,44 @@ impl Drop for MemfdCarrier {
     }
 }
 
+fn memfd_name(editor_name: &str) -> CString {
+    const MAX_MEMFD_NAME_BYTES: usize = 249;
+    const PREFIX: &str = "sealedit-";
+
+    let mut label: String = editor_name
+        .chars()
+        .map(|ch| {
+            if ch.is_control() || matches!(ch, '/' | '\\') {
+                '_'
+            } else {
+                ch
+            }
+        })
+        .collect();
+    if label.is_empty() {
+        label.push_str("plaintext");
+    }
+
+    let suffix = format!(
+        "-{}-{}",
+        std::process::id(),
+        NEXT_CARRIER_ID.fetch_add(1, Ordering::Relaxed)
+    );
+    let max_label = MAX_MEMFD_NAME_BYTES.saturating_sub(PREFIX.len() + suffix.len());
+    if label.len() > max_label {
+        let mut cut = max_label;
+        while !label.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        label.truncate(cut);
+        if label.is_empty() {
+            label.push_str("plaintext");
+        }
+    }
+
+    CString::new(format!("{PREFIX}{label}{suffix}")).expect("memfd name contains no NUL bytes")
+}
+
 fn chunk_len(remaining: u64) -> usize {
     usize::try_from(remaining.min(CHUNK_LEN as u64)).expect("chunk fits usize")
 }
@@ -227,6 +266,22 @@ mod tests {
         let second_name = std::fs::read_link(second.editor_path()).expect("second link");
         assert_ne!(first_name, second_name);
         assert!(first_name.to_string_lossy().contains("sealedit-plaintext-"));
+    }
+
+    #[test]
+    fn named_carrier_uses_editor_facing_filename() {
+        let carried = MemfdCarrier::new_named("notes.md").expect("named carrier");
+        let name = std::fs::read_link(carried.editor_path()).expect("memfd name");
+        let name = name.to_string_lossy();
+
+        assert!(
+            name.contains("sealedit-notes.md-"),
+            "memfd name must include editor filename, got {name}"
+        );
+        assert!(
+            !name.contains(".sealed"),
+            "memfd name must not include sealed suffix, got {name}"
+        );
     }
 
     #[test]

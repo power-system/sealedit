@@ -53,7 +53,29 @@ impl EditorTmpdir {
     /// This gives editors a normal filename while keeping the underlying
     /// plaintext in the memfd carrier.
     pub fn carrier_link(&self, carrier_path: &Path) -> Result<PathBuf, EditorError> {
-        let link = self.dir.path().join(LINK_NAME);
+        self.carrier_link_named(carrier_path, LINK_NAME)
+    }
+
+    /// Create a carrier link using `file_name` as its single path component.
+    ///
+    /// Editors use this filename to detect the file type and syntax.
+    pub fn carrier_link_named(
+        &self,
+        carrier_path: &Path,
+        file_name: &str,
+    ) -> Result<PathBuf, EditorError> {
+        let name_path = Path::new(file_name);
+        if file_name.is_empty()
+            || name_path.components().count() != 1
+            || name_path.file_name().and_then(|name| name.to_str()) != Some(file_name)
+        {
+            return Err(Error::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "editor carrier link name must be a single file name",
+            ))
+            .into());
+        }
+        let link = self.dir.path().join(file_name);
         #[cfg(unix)]
         std::os::unix::fs::symlink(carrier_path, &link).map_err(Error::Io)?;
         #[cfg(not(unix))]

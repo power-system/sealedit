@@ -94,7 +94,7 @@ impl Fixture {
         let xdg_config_home = dir.path().join("xdg");
         let config_dir = xdg_config_home.join("sealedit");
         fs::create_dir_all(&config_dir).expect("create config dir");
-        let file = dir.path().join("secret.sedit");
+        let file = dir.path().join("secret.sedit.sealed");
         let keystore = config_dir.join(KEYSTORE_FILE_NAME);
         let root_key_bytes = [0x22u8; 32];
         let root_key = SecretBytes::new(root_key_bytes);
@@ -268,9 +268,9 @@ fn edit_flow_round_trips_plaintext_with_fresh_nonce_and_incremented_generation()
             assert_eq!(seen, ORIGINAL, "carrier must contain decrypted plaintext");
             assert_eq!(
                 carrier_path.file_name().and_then(|name| name.to_str()),
-                Some("plaintext.txt")
+                Some("secret.sedit")
             );
-            assert_eq!(session.tmpdir().path().join("plaintext.txt"), carrier_path);
+            assert_eq!(session.tmpdir().path().join("secret.sedit"), carrier_path);
             overwrite_carrier(carrier_path, EDITED)
         },
     )
@@ -598,6 +598,114 @@ fn cli_edit_editor_flag_overrides_config_default_editor() {
         .expect("decrypt edited file");
     assert!(plaintext.is_empty());
     assert_eq!(header.generation(), 4);
+}
+
+#[test]
+fn edit_renames_unsuffixed_file_and_exposes_original_name_to_editor() {
+    let fixture = Fixture::new(ORIGINAL, 7);
+    let legacy = fixture.dir.path().join("notes.md");
+    fs::rename(&fixture.file, &legacy).expect("move encrypted file to unsuffixed path");
+
+    edit_with_config(
+        &legacy,
+        &fixture.config,
+        &password(PASSWORD),
+        editor_spec(),
+        &PlatformCapabilities::system(),
+        |session, carrier_path| {
+            assert_eq!(
+                carrier_path.file_name().and_then(|name| name.to_str()),
+                Some("notes.md")
+            );
+            assert_eq!(session.tmpdir().path().join("notes.md"), carrier_path);
+            assert_eq!(fs::read(carrier_path).expect("read carrier"), ORIGINAL);
+            overwrite_carrier(carrier_path, EDITED)
+        },
+    )
+    .expect("edit flow renames legacy path");
+
+    assert!(!legacy.exists(), "unsuffixed file must be renamed");
+    let sealed = fixture.dir.path().join("notes.md.sealed");
+    assert!(sealed.exists(), "renamed file must carry .sealed suffix");
+    let (plaintext, header) = fixture
+        .decrypt(
+            &password(PASSWORD),
+            &fs::read(&sealed).expect("read renamed file"),
+        )
+        .expect("decrypt renamed file");
+    assert_eq!(plaintext.as_slice(), EDITED);
+    assert_eq!(header.generation(), 8);
+    assert!(!lock_path(&sealed).exists());
+}
+
+#[test]
+fn edit_creates_new_unsuffixed_file_with_sealed_suffix() {
+    let fixture = Fixture::new(ORIGINAL, 7);
+    let target = fixture.dir.path().join("notes.md");
+
+    edit_with_config(
+        &target,
+        &fixture.config,
+        &password(PASSWORD),
+        editor_spec(),
+        &PlatformCapabilities::system(),
+        |session, carrier_path| {
+            assert_eq!(
+                carrier_path.file_name().and_then(|name| name.to_str()),
+                Some("notes.md")
+            );
+            assert_eq!(session.tmpdir().path().join("notes.md"), carrier_path);
+            overwrite_carrier(carrier_path, EDITED)
+        },
+    )
+    .expect("edit creates a new suffixed file");
+
+    assert!(!target.exists(), "unsuffixed path must not remain");
+    let sealed = fixture.dir.path().join("notes.md.sealed");
+    let (plaintext, header) = fixture
+        .decrypt(
+            &password(PASSWORD),
+            &fs::read(&sealed).expect("read new sealed file"),
+        )
+        .expect("decrypt new sealed file");
+    assert_eq!(plaintext.as_slice(), EDITED);
+    assert_eq!(header.generation(), 1);
+}
+
+#[test]
+fn edit_uses_existing_sealed_sibling_when_unsuffixed_path_is_missing() {
+    let fixture = Fixture::new(ORIGINAL, 7);
+    let target = fixture.dir.path().join("notes.md");
+    let sealed = fixture.dir.path().join("notes.md.sealed");
+    fs::rename(&fixture.file, &sealed).expect("move encrypted file to sealed sibling");
+
+    edit_with_config(
+        &target,
+        &fixture.config,
+        &password(PASSWORD),
+        editor_spec(),
+        &PlatformCapabilities::system(),
+        |session, carrier_path| {
+            assert_eq!(
+                carrier_path.file_name().and_then(|name| name.to_str()),
+                Some("notes.md")
+            );
+            assert_eq!(session.tmpdir().path().join("notes.md"), carrier_path);
+            assert_eq!(fs::read(carrier_path).expect("read carrier"), ORIGINAL);
+            overwrite_carrier(carrier_path, EDITED)
+        },
+    )
+    .expect("edit finds existing sealed sibling");
+
+    let (plaintext, header) = fixture
+        .decrypt(
+            &password(PASSWORD),
+            &fs::read(&sealed).expect("read sealed file"),
+        )
+        .expect("decrypt sealed file");
+    assert_eq!(plaintext.as_slice(), EDITED);
+    assert_eq!(header.generation(), 8);
+    assert!(!target.exists());
 }
 
 #[test]
