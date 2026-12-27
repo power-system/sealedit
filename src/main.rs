@@ -1,5 +1,6 @@
 use clap::{Parser, Subcommand};
 use sealedit::edit::{self, EditArgs};
+use sealedit::init::{self, InitArgs};
 use sealedit_platform::PlatformCapabilities;
 use std::process::ExitCode;
 
@@ -13,6 +14,8 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Initialize a sealedit config directory with a keystore and config file.
+    Init(InitArgs),
     /// Edit an encrypted file using an external editor.
     Edit(EditArgs),
     /// Rotate the root key across a keystore.
@@ -27,6 +30,13 @@ fn main() -> ExitCode {
 
 fn dispatch(cli: Cli, capabilities: &PlatformCapabilities) -> ExitCode {
     match cli.command {
+        Command::Init(args) => match init::run(args, capabilities) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("init failed: {err}");
+                ExitCode::FAILURE
+            }
+        },
         Command::Edit(args) => match edit::run(args, capabilities) {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
@@ -45,6 +55,7 @@ fn dispatch(cli: Cli, capabilities: &PlatformCapabilities) -> ExitCode {
 mod tests {
     use super::*;
     use clap::error::ErrorKind;
+    use std::path::Path;
 
     #[test]
     fn version_output_is_exact() {
@@ -59,11 +70,19 @@ mod tests {
         assert_eq!(err.kind(), ErrorKind::DisplayHelp);
         let help = err.to_string();
         assert!(help.contains("edit"));
+        assert!(help.contains("init"));
         assert!(help.contains("rotate-root-key"));
     }
 
     #[test]
     fn parses_subcommands() {
+        let cli = Cli::try_parse_from(["sealedit", "init"]).expect("init parses");
+        assert!(matches!(cli.command, Command::Init(ref args) if args.dir.is_none()));
+        let cli = Cli::try_parse_from(["sealedit", "init", "/tmp/sealedit"])
+            .expect("init with dir parses");
+        assert!(
+            matches!(cli.command, Command::Init(ref args) if args.dir.as_deref() == Some(Path::new("/tmp/sealedit")))
+        );
         let cli =
             Cli::try_parse_from(["sealedit", "edit", "secret.sedit", "--keystore", "keys.bin"])
                 .expect("edit parses");

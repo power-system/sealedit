@@ -20,12 +20,15 @@ zeroize = "1.9.2"
 rand = "0.10.5"
 thiserror = "2.0.21"
 
-# Serialization / encoding (pre-declared for later steps)
+# Serialization / encoding
 base64 = "0.23.1"
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 
 # CLI
 clap = { version = "4.6.10", features = ["derive"] }
+dirs = "7.0.0"
+rpassword = "8.0.0"
 
 # Platform backends (never a sealedit-core dependency)
 libc = "0.2.192"
@@ -62,11 +65,18 @@ readme = "README.md"
 
 
 [dependencies]
+base64.workspace = true
 clap.workspace = true
+dirs.workspace = true
+rand.workspace = true
+rpassword.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 sealedit-core.workspace = true
 sealedit-platform.workspace = true
 sealedit-carrier.workspace = true
 sealedit-editor.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
