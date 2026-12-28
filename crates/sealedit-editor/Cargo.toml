@@ -6,6 +6,8 @@ rust-version.workspace = true
 repository.workspace = true
 authors.workspace = true
 license.workspace = true
+description = "External editor specification, spawn rules and tmpdir isolation"
+readme = "README.md"
 
 [dependencies]
 sealedit-core.workspace = true

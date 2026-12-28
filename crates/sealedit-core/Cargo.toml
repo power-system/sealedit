@@ -6,6 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
+description = "Core domain types, frozen v1 format, crypto, keystore and key tree"
+readme = "README.md"
 
 [dependencies]
 chacha20poly1305.workspace = true

@@ -3,7 +3,7 @@ members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.0.1"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
 repository = "https://github.com/power-system/sealedit"
@@ -34,10 +34,10 @@ rpassword = "8.0.0"
 libc = "0.2.192"
 
 # Internal crates
-sealedit-core = { path = "crates/sealedit-core" }
-sealedit-platform = { path = "crates/sealedit-platform" }
-sealedit-carrier = { path = "crates/sealedit-carrier" }
-sealedit-editor = { path = "crates/sealedit-editor" }
+sealedit-core = { path = "crates/sealedit-core", version = "0.1.0" }
+sealedit-platform = { path = "crates/sealedit-platform", version = "0.1.0" }
+sealedit-carrier = { path = "crates/sealedit-carrier", version = "0.1.0" }
+sealedit-editor = { path = "crates/sealedit-editor", version = "0.1.0" }
 
 # Isolated editor tmpdir
 tempfile = "3.27.0"

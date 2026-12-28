@@ -65,6 +65,11 @@
       "action": "external_directory",
       "resource": "*",
       "effect": "ask"
-    }
+    },
+    {
+      "action": "provider.use",
+      "resource": "*",
+      "effect": "deny"
+    },
   ],
 }

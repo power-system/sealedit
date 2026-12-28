@@ -6,6 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
+description = "Platform backends (mlock, file locking) and startup capability injection"
+readme = "README.md"
 
 [dependencies]
 sealedit-core.workspace = true

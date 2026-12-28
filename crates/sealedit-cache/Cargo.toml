@@ -6,6 +6,8 @@ rust-version.workspace = true
 repository.workspace = true
 authors.workspace = true
 license.workspace = true
+description = "Key cache implementation (epoch-aware)"
+readme = "README.md"
 
 [dependencies]
 
