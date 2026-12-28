@@ -18,8 +18,10 @@ enum Command {
     Init(InitArgs),
     /// Edit an encrypted file using an external editor.
     Edit(EditArgs),
-    /// Rotate the root key across a keystore.
-    RotateRootKey,
+    // TODO: restore `RotateRootKey` once the resumable rotation journal and
+    // CLI flow land (T14/T15 in docs/TASK_PLAN.md).
+    // /// Rotate the root key across a keystore.
+    // RotateRootKey,
 }
 
 fn main() -> ExitCode {
@@ -44,10 +46,12 @@ fn dispatch(cli: Cli, capabilities: &PlatformCapabilities) -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        Command::RotateRootKey => {
-            eprintln!("subcommand not implemented yet");
-            ExitCode::FAILURE
-        }
+        // TODO: re-enable root key rotation with `--estimate`, `--dry-run`
+        // and journal resume support (T15).
+        // Command::RotateRootKey => {
+        //     eprintln!("subcommand not implemented yet");
+        //     ExitCode::FAILURE
+        // }
     }
 }
 
@@ -71,7 +75,8 @@ mod tests {
         let help = err.to_string();
         assert!(help.contains("edit"));
         assert!(help.contains("init"));
-        assert!(help.contains("rotate-root-key"));
+        // TODO: restore this assertion when `RotateRootKey` is re-enabled.
+        // assert!(help.contains("rotate-root-key"));
     }
 
     #[test]
@@ -85,8 +90,9 @@ mod tests {
         );
         let cli = Cli::try_parse_from(["sealedit", "edit", "secret.sedit"]).expect("edit parses");
         assert!(matches!(cli.command, Command::Edit(_)));
-        let cli = Cli::try_parse_from(["sealedit", "rotate-root-key"]).expect("rotation parses");
-        assert!(matches!(cli.command, Command::RotateRootKey));
+        // TODO: restore these assertions when `RotateRootKey` is re-enabled.
+        // let cli = Cli::try_parse_from(["sealedit", "rotate-root-key"]).expect("rotation parses");
+        // assert!(matches!(cli.command, Command::RotateRootKey));
     }
 
     #[test]
