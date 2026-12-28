@@ -75,3 +75,9 @@ interpreters and unknown programs are rejected.
 - `sealedit-carrier` — memfd plaintext carriers
 - `sealedit-editor` — editor spec, spawn rules, tmpdir isolation
 - `sealedit-cache` — key cache (placeholder)
+
+## Documentation
+
+- [Design](docs/DESIGN.md) — architecture, key hierarchy, invariants, and crypto essentials
+- [Format specification](docs/FORMAT.md) — frozen v1 format (normative)
+- [Task plan](docs/TASK_PLAN.md) — task queue for coding agents
