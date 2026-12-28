@@ -45,6 +45,9 @@ sealedit edit secret.sedit
 
 # Override the configured editor for one edit.
 sealedit edit secret.sedit --editor "vim -u NONE"
+
+# Reset one keystore slot's password without changing the root key.
+sealedit reset-slot
 ```
 
 ### `init`
@@ -65,6 +68,17 @@ incremented `generation`. If the target basename lacks the `.sealed`
 suffix, the edited file is stored with it; the editor sees the basename
 without it. Only terminal editors are allowed: GUI editors, shells/
 interpreters and unknown programs are rejected.
+
+### `reset-slot`
+
+Lists each keystore slot's index and description from `config.json`, then
+prompts for a slot index, the slot's old password, a new password, and a
+confirmation (all without terminal echo). The old password unwraps the root
+key, which is immediately re-wrapped with the new password into the same slot
+using fresh salt and nonce. Every other slot stays valid: the keystore revision
+and slot indices are unchanged, and the replacement is written to a private
+temporary file and atomically swapped in only after it is fully synced, so a
+failure never damages the existing keystore.
 
 `rotate-root-key` is not implemented yet.
 

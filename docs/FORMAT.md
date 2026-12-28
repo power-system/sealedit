@@ -112,6 +112,12 @@ reordering and revision rollback. Because `slot_index`, `slot_count` and
 `revision` are bound into every slot's AAD, any keystore change requires
 re-wrapping every slot.
 
+A single-slot credential reset is the one keystore change that leaves all
+AAD-bound header fields unchanged: `revision`, `slot_count`, and every
+`slot_index` stay fixed, and only the selected slot's `salt`, `nonce`, `params`,
+and `wrapped_root_key` are replaced with a new wrapping of the same root key.
+Every other slot's AAD and ciphertext therefore remain valid.
+
 ## 4. KDF derivation
 
 Both derivations are HKDF-SHA256 with a 32-byte output.
@@ -166,7 +172,7 @@ Any other `slot_type` is reserved and MUST be rejected as `UnsupportedSlotType`.
    `aead_id` change => `nonce_len`/`tag_len` change => header width and AAD change => tag fails. Because `content_aad` is the header itself and includes `aead_id`, no AEAD substitution can authenticate under the original tag. `nonce_len` and `tag_len` are looked up from the section 5.1 table for the header's `aead_id`, so a different algorithm's nonce/tag lengths also change the header width and thus the AAD.
 2. `generation` is present in both the header and `content_aad`; AEAD integrity alone does not prevent whole-file rollback, so an anti-rollback record is required at the runtime layer.
 3. `wrapped_len` MUST equal 48 for `slot_type = 0x01`. Any other value is a hard parse error, not a tolerant read.
-4. `revision` is present in the keystore header and in every slot header, and invalidates cached entries when it changes. Because `slot_header` is copied verbatim into `slot_aad`, `revision`, `slot_index` and `slot_count` are authenticated; any keystore change requires re-wrapping every slot.
+4. `revision` is present in the keystore header and in every slot header, and invalidates cached entries when it changes. Because `slot_header` is copied verbatim into `slot_aad`, `revision`, `slot_index` and `slot_count` are authenticated; any keystore change requires re-wrapping every slot. A single-slot credential reset (§3.3) leaves these fields unchanged, so other slots stay valid and cached key material needs no epoch invalidation because the root key is unchanged.
 5. The fixed header prefix offsets and widths (0..49), the 12-byte `slot_header` layout and the slot field widths for each `slot_type` are frozen; `content_nonce` width is `nonce_len(aead_id)` from section 5.1 and is the only variable-width field. Adding or moving a fixed field is a v2 format change; adding a section 5.1 `aead_id` row with explicit `nonce_len` and `tag_len` or a section 5.2 `slot_type` row with its own body and AAD is additive.
 
 ## 7. Fixed test vectors

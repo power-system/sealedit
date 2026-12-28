@@ -3,6 +3,7 @@
 pub mod config;
 pub mod edit;
 pub mod init;
+pub mod reset_slot;
 
 use std::fs;
 use std::io;

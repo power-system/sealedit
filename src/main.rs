@@ -1,6 +1,7 @@
 use clap::{Parser, Subcommand};
 use sealedit::edit::{self, EditArgs};
 use sealedit::init::{self, InitArgs};
+use sealedit::reset_slot;
 use sealedit_platform::PlatformCapabilities;
 use std::process::ExitCode;
 
@@ -18,6 +19,8 @@ enum Command {
     Init(InitArgs),
     /// Edit an encrypted file using an external editor.
     Edit(EditArgs),
+    /// Reset one keystore slot with a new password, keeping the root key.
+    ResetSlot,
     // TODO: restore `RotateRootKey` once the resumable rotation journal and
     // CLI flow land (T14/T15 in docs/TASK_PLAN.md).
     // /// Rotate the root key across a keystore.
@@ -43,6 +46,13 @@ fn dispatch(cli: Cli, capabilities: &PlatformCapabilities) -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
                 eprintln!("edit failed: {err}");
+                ExitCode::FAILURE
+            }
+        },
+        Command::ResetSlot => match reset_slot::run(capabilities) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("reset-slot failed: {err}");
                 ExitCode::FAILURE
             }
         },
@@ -75,6 +85,7 @@ mod tests {
         let help = err.to_string();
         assert!(help.contains("edit"));
         assert!(help.contains("init"));
+        assert!(help.contains("reset-slot"));
         // TODO: restore this assertion when `RotateRootKey` is re-enabled.
         // assert!(help.contains("rotate-root-key"));
     }
@@ -90,6 +101,8 @@ mod tests {
         );
         let cli = Cli::try_parse_from(["sealedit", "edit", "secret.sedit"]).expect("edit parses");
         assert!(matches!(cli.command, Command::Edit(_)));
+        let cli = Cli::try_parse_from(["sealedit", "reset-slot"]).expect("reset-slot parses");
+        assert!(matches!(cli.command, Command::ResetSlot));
         // TODO: restore these assertions when `RotateRootKey` is re-enabled.
         // let cli = Cli::try_parse_from(["sealedit", "rotate-root-key"]).expect("rotation parses");
         // assert!(matches!(cli.command, Command::RotateRootKey));
