@@ -68,6 +68,76 @@ interpreters and unknown programs are rejected.
 
 `rotate-root-key` is not implemented yet.
 
+## How data stays safe
+
+### Key hierarchy
+
+```text
+password ──Argon2id(salt, params)──▶ PK (SecretBytes<32>, never persisted)
+                                     │
+   HKDF(salt = slot.salt || slot_type, info = "sealedit-wrap-key-v1") ──▶ wrap_key (distinct per slot)
+                                     │
+        XChaCha20-Poly1305 wraps root_key (random 24B nonce, 48B output)
+                                     ▼
+           wrapped_root_key (48B, wrapped_len = 48, stored in keystore slot)
+                                     │
+     ┌─────────────── unlock closure (root_key: SecretBytes<32>, short-lived) ───────────────┐
+     │  PK + wrapped_root_key → root_key                                                     │
+     │  root_key → walk path with HKDF(salt = seed, info = "sealedit-node-key-v1")           │
+     │            → parent_node_key                                                          │
+     │  derive leaf_node_key_old (read file header) and leaf_node_key_new (pre-generated)    │
+     │  root_key zeroized on closure exit; leaf_old zeroized right after decryption          │
+     └───────────────────────────────────────────────────────────────────────────────────────┘
+                                     │
+            during edit: only leaf_node_key_new stays live (unused)
+                                     │
+       AEAD(aead_id, leaf_node_key_new, fresh content_nonce) → ciphertext + tag
+```
+
+For the full derivation rules and key properties, see the
+[design document](docs/DESIGN.md#2-key-hierarchy-dynamic-derivation-tree).
+
+### Cryptography
+
+- The password is stretched with Argon2id (64 MiB, 3 passes, 4 lanes) into a
+  password key that is never written to disk. Per-slot HKDF-SHA256 derives a
+  distinct `wrap_key` (`slot.salt || slot_type`) that unwraps the root key;
+  tree node keys are derived with HKDF as needed (`MAX_NODE_DEPTH = 32`).
+- Content is encrypted and authenticated with XChaCha20-Poly1305 (random
+  24-byte nonce, 16-byte tag). The entire header — version, algorithm id,
+  generation, seeds and nonce — is the AAD, so tampering with any header byte
+  fails authentication. Nonces are never reused under one key.
+- The v1 format is frozen and machine-checked against fixed test vectors;
+  changing a layout, width or AAD formula requires a v2 migration.
+
+### Engineering
+
+- Plaintext lives only in an anonymous, `CLOEXEC` memfd capped at 256 MiB.
+  The carrier keeps no heap copy, seals the memfd before readback, verifies
+  a SHA-256 digest, and truncates it on drop. The editor receives the file
+  descriptor, never key material.
+- Only allowlisted terminal editors may run: GUI editors, shells,
+  interpreters, unknown binaries and shell metacharacters in arguments are
+  rejected, and relative `PATH` entries are ignored so a writable directory
+  cannot shadow the editor.
+- Secrets use local `zeroize`-backed types that erase on drop and are pinned
+  with `mlock` where available (lock failures are reported, never ignored).
+  `sealedit-core` has no platform dependencies.
+- A sidecar file lock is held across the whole edit session to serialize
+  concurrent edits.
+
+### Limits
+
+- AEAD integrity does not stop whole-file rollback; `generation` is
+  authenticated in the header, and a runtime anti-rollback record is required
+  by the design (not yet enabled by default).
+- Short-lived leaf keys reduce the value of any single key, but cannot stop an
+  attacker who can read process memory — that attacker can read the memfd
+  plaintext directly. Editor sandboxing (`unshare`/`seccomp`) is out of scope
+  for v1.
+- v1 has not yet had an external audit (G4). Report security issues privately
+  as described in [docs/SECURITY.md](docs/SECURITY.md).
+
 ## Crates
 
 - `sealedit-core` — domain types, frozen v1 format, crypto, keystore, key tree
