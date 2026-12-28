@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio, id};
 use std::time::Duration;
 
-use sealedit::config::{CONFIG_FILE_NAME, Config, KEYSTORE_FILE_NAME};
+use sealedit::config::{CONFIG_FILE_NAME, Config, KEYSTORE_FILE_NAME, default_slot_descriptions};
 use sealedit::edit::{EditArgs, edit_with_config, run_with_config_and_prompt};
 use sealedit_core::content::{ContentAead, aead_from_id, nonce_len};
 use sealedit_core::error::{Error, Result};
@@ -113,8 +113,13 @@ impl Fixture {
             .expect("build keystore");
         fs::write(&keystore, store.to_bytes()).expect("write keystore");
 
-        let config = Config::new(keystore, config_parent_seed)
-            .with_default_editor(Some(VIM_CLEAR.to_owned()));
+        let config = Config::new(
+            keystore,
+            config_parent_seed,
+            store.header().revision(),
+            default_slot_descriptions(&store),
+        )
+        .with_default_editor(Some(VIM_CLEAR.to_owned()));
         let config_path = config_dir.join(CONFIG_FILE_NAME);
         fs::write(&config_path, config.encode().expect("encode config")).expect("write config");
 
@@ -439,6 +444,72 @@ fn config_seed_tree_rejects_unknown_parent_seed() {
 
     assert!(
         matches!(err, Error::NodePathMissing),
+        "unexpected error: {err:?}"
+    );
+    assert_eq!(fixture.bytes(), before);
+}
+
+#[test]
+fn edit_rejects_config_revision_mismatching_keystore() {
+    let fixture = Fixture::new(ORIGINAL, 1);
+    let before = fixture.bytes();
+
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&fs::read(&fixture.config_path).expect("read config"))
+            .expect("parse config");
+    value["revision"] = serde_json::json!(2);
+    fs::write(
+        &fixture.config_path,
+        serde_json::to_vec_pretty(&value).expect("encode"),
+    )
+    .expect("write mismatched config");
+    let config = Config::load(&fixture.config_path).expect("load mismatched config");
+
+    let err = edit_with_config(
+        &fixture.file,
+        &config,
+        &password(PASSWORD),
+        editor_spec(),
+        &PlatformCapabilities::system(),
+        |_, _| panic!("editor must not spawn when config revision disagrees"),
+    )
+    .expect_err("revision mismatch must abort edit");
+
+    assert!(
+        matches!(&err, Error::Io(e) if e.kind() == io::ErrorKind::InvalidData && e.to_string().contains("revision")),
+        "unexpected error: {err:?}"
+    );
+    assert_eq!(fixture.bytes(), before);
+}
+
+#[test]
+fn edit_rejects_slots_mismatching_keystore() {
+    let fixture = Fixture::new(ORIGINAL, 1);
+    let before = fixture.bytes();
+
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&fs::read(&fixture.config_path).expect("read config"))
+            .expect("parse config");
+    value["slots"][0]["slot_type"] = serde_json::json!(3);
+    fs::write(
+        &fixture.config_path,
+        serde_json::to_vec_pretty(&value).expect("encode"),
+    )
+    .expect("write mismatched config");
+    let config = Config::load(&fixture.config_path).expect("load mismatched config");
+
+    let err = edit_with_config(
+        &fixture.file,
+        &config,
+        &password(PASSWORD),
+        editor_spec(),
+        &PlatformCapabilities::system(),
+        |_, _| panic!("editor must not spawn when slot description disagrees"),
+    )
+    .expect_err("slot description mismatch must abort edit");
+
+    assert!(
+        matches!(&err, Error::Io(e) if e.kind() == io::ErrorKind::InvalidData && e.to_string().contains("slot")),
         "unexpected error: {err:?}"
     );
     assert_eq!(fixture.bytes(), before);

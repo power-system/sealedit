@@ -147,6 +147,7 @@ where
 
     let keystore_bytes = crate::read_file(&config.keystore)?;
     let keystore = Keystore::from_bytes(&keystore_bytes)?;
+    config.validate_against_keystore(&keystore)?;
     let root_key = unlock_root_key(&keystore, password)?;
     capabilities.memory_locker().lock(root_key.as_bytes())?;
 

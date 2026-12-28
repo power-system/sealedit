@@ -18,7 +18,7 @@ use sealedit_editor::{EditorError, EditorSpec};
 use sealedit_platform::PlatformCapabilities;
 use zeroize::Zeroize;
 
-use crate::config::{CONFIG_FILE_NAME, Config, KEYSTORE_FILE_NAME};
+use crate::config::{CONFIG_FILE_NAME, Config, KEYSTORE_FILE_NAME, default_slot_descriptions};
 use crate::edit::map_editor_error;
 
 /// Default subdirectory name under the OS config directory.
@@ -149,7 +149,13 @@ where
 
         let keystore_path = config_dir.join(KEYSTORE_FILE_NAME);
         write_private_file(&keystore_path, &keystore.to_bytes())?;
-        let config = Config::new(keystore_path, default_seed).with_default_editor(default_editor);
+        let config = Config::new(
+            keystore_path,
+            default_seed,
+            keystore.header().revision(),
+            default_slot_descriptions(&keystore),
+        )
+        .with_default_editor(default_editor);
         let config_path = config_dir.join(CONFIG_FILE_NAME);
         write_private_file(&config_path, config.encode()?.as_bytes())?;
 
@@ -295,6 +301,17 @@ mod tests {
             .expect("unwrap root key with password");
 
         let config = Config::load(&config_dir.join(CONFIG_FILE_NAME)).expect("load config");
+        assert_eq!(config.revision, keystore.header().revision());
+        assert_eq!(config.slots.len(), 1);
+        assert_eq!(config.slots[0].slot_index, 0);
+        assert_eq!(config.slots[0].slot_type, ARGON2_SLOT_TYPE);
+        assert_eq!(
+            config.slots[0].description,
+            crate::config::default_slot_description(ARGON2_SLOT_TYPE).expect("default description")
+        );
+        config
+            .validate_against_keystore(&keystore)
+            .expect("init config matches keystore");
         assert_eq!(config.keystore, config_dir.join(KEYSTORE_FILE_NAME));
         assert_eq!(config.default_editor.as_deref(), Some("vim"));
         assert_eq!(config.seed_paths.len(), 1);

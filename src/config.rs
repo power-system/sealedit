@@ -1,8 +1,10 @@
 //! Configuration file schema for a sealedit installation.
 //!
-//! The config records the keystore location, the default editor command and
-//! the parent-child relationships between 16-byte seeds used by
-//! [`ConfigSeedTree`]. Seeds are encoded as standard base64 strings.
+//! The config records the keystore revision, the keystore location, the default
+//! editor command, the parent-child relationships between 16-byte seeds used by
+//! [`ConfigSeedTree`], and one description per keystore slot. Seeds are encoded
+//! as standard base64 strings. Slot descriptions are config metadata; the v1
+//! binary slot layout in `docs/FORMAT.md` remains unchanged.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -12,8 +14,10 @@ use base64::engine::general_purpose::STANDARD;
 use sealedit_core::error::{Error, Result};
 use sealedit_core::header::SEED_LEN;
 use sealedit_core::hkdf::walk_tree;
+use sealedit_core::keystore::Keystore;
 use sealedit_core::secret::SecretBytes;
 use sealedit_core::seed::{ConfigSeedTree, Seed, SeedParent, SeedTree};
+use sealedit_core::slot::{ARGON2_SLOT_TYPE, Slot};
 use serde::{Deserialize, Serialize};
 
 /// Name of the config file inside the sealedit config directory.
@@ -25,6 +29,8 @@ pub const KEYSTORE_FILE_NAME: &str = "keystore.bin";
 /// On-disk configuration for one sealedit installation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
+    /// Keystore revision; must equal the revision in the keystore header.
+    pub revision: u64,
     /// Path to the keystore holding the password-wrapped root key.
     pub keystore: PathBuf,
     /// Default seed for the current user on this machine, base64-encoded.
@@ -34,6 +40,8 @@ pub struct Config {
     /// Default external editor command, or `None` to use environment variables.
     #[serde(default)]
     pub default_editor: Option<String>,
+    /// One description per keystore slot, keyed by slot index and slot type.
+    pub slots: Vec<SlotDescriptionEntry>,
 }
 
 /// One recorded parent-child link in the seed tree.
@@ -46,16 +54,62 @@ pub struct SeedPathEntry {
     pub parent: Option<String>,
 }
 
+/// Human-readable description recorded in `config.json` for one keystore slot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlotDescriptionEntry {
+    /// Zero-based position of the slot in the keystore.
+    pub slot_index: u8,
+    /// Slot scheme id (`slot_type`) of this keystore slot.
+    pub slot_type: u8,
+    /// Description shown for the slot; defaults to the type's label for now.
+    pub description: String,
+}
+
+/// Return the default description for a registered `slot_type`, or `None` for
+/// unknown or reserved ids.
+pub fn default_slot_description(slot_type: u8) -> Option<&'static str> {
+    match slot_type {
+        ARGON2_SLOT_TYPE => Some("Argon2id password slot"),
+        0x02 => Some("AES-256-GCM-SIV slot"),
+        0x03 => Some("Hybrid encapsulation slot (ML-KEM-768 + XChaCha20-Poly1305)"),
+        _ => None,
+    }
+}
+
+/// Build default descriptions for every slot in `keystore`, in keystore order.
+pub fn default_slot_descriptions(keystore: &Keystore) -> Vec<SlotDescriptionEntry> {
+    keystore
+        .slots()
+        .iter()
+        .enumerate()
+        .map(|(index, slot)| SlotDescriptionEntry {
+            slot_index: index as u8,
+            slot_type: slot.slot_type(),
+            description: default_slot_description(slot.slot_type())
+                .expect("registered slot must have a default description")
+                .to_owned(),
+        })
+        .collect()
+}
+
 impl Config {
     /// Build a fresh config whose only recorded seed is the default seed,
-    /// directly under the root key.
-    pub fn new(keystore: PathBuf, default_seed: Seed) -> Self {
+    /// directly under the root key, with the keystore's revision and slot
+    /// descriptions.
+    pub fn new(
+        keystore: PathBuf,
+        default_seed: Seed,
+        revision: u64,
+        slots: Vec<SlotDescriptionEntry>,
+    ) -> Self {
         let seed = STANDARD.encode(default_seed);
         Self {
+            revision,
             keystore,
             default_seed: seed.clone(),
             seed_paths: vec![SeedPathEntry { seed, parent: None }],
             default_editor: None,
+            slots,
         }
     }
 
@@ -79,7 +133,65 @@ impl Config {
             serde_json::from_slice(bytes).map_err(|err| Error::Io(io::Error::other(err)))?;
         config.default_seed()?;
         config.seed_tree()?;
+        config.validate_slots()?;
         Ok(config)
+    }
+
+    /// Check that the config's revision and slot descriptions agree with the
+    /// parsed keystore.
+    pub fn validate_against_keystore(&self, keystore: &Keystore) -> Result<()> {
+        if self.revision != keystore.header().revision() {
+            return Err(invalid_config(format!(
+                "config revision {} does not match keystore revision {}",
+                self.revision,
+                keystore.header().revision()
+            )));
+        }
+        self.validate_slots()?;
+        let slots = keystore.slots();
+        if self.slots.len() != slots.len() {
+            return Err(invalid_config(format!(
+                "config has {} slots but keystore has {} slots",
+                self.slots.len(),
+                slots.len()
+            )));
+        }
+        for (index, (entry, slot)) in self.slots.iter().zip(slots.iter()).enumerate() {
+            if usize::from(entry.slot_index) != index || entry.slot_type != slot.slot_type() {
+                return Err(invalid_config(format!(
+                    "slot at index {index} does not match keystore slot type {}",
+                    slot.slot_type()
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_slots(&self) -> Result<()> {
+        if self.slots.is_empty() {
+            return Err(invalid_config("slots must not be empty"));
+        }
+        for (expected_index, entry) in self.slots.iter().enumerate() {
+            if usize::from(entry.slot_index) != expected_index {
+                return Err(invalid_config(format!(
+                    "slot index must be {expected_index}, got {}",
+                    entry.slot_index
+                )));
+            }
+            if default_slot_description(entry.slot_type).is_none() {
+                return Err(invalid_config(format!(
+                    "unknown slot type in slots: {}",
+                    entry.slot_type
+                )));
+            }
+            if entry.description.trim().is_empty() {
+                return Err(invalid_config(format!(
+                    "slot description at index {} must not be empty",
+                    entry.slot_index
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// Load and validate a config file from `path`.
@@ -139,15 +251,28 @@ fn invalid_config(message: impl Into<String>) -> Error {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONFIG_FILE_NAME, Config, decode_seed};
+    use super::{
+        CONFIG_FILE_NAME, Config, SlotDescriptionEntry, decode_seed, default_slot_description,
+    };
     use base64::Engine as _;
     use sealedit_core::error::Error;
     use sealedit_core::seed::SeedTree;
+    use sealedit_core::slot::ARGON2_SLOT_TYPE;
+
+    fn default_descriptions() -> Vec<SlotDescriptionEntry> {
+        vec![SlotDescriptionEntry {
+            slot_index: 0,
+            slot_type: ARGON2_SLOT_TYPE,
+            description: default_slot_description(ARGON2_SLOT_TYPE)
+                .expect("argon2 default description")
+                .to_owned(),
+        }]
+    }
 
     #[test]
     fn new_config_encodes_default_seed_as_root_entry() {
         let seed = [0x42u8; 16];
-        let config = Config::new("/tmp/keystore.bin".into(), seed);
+        let config = Config::new("/tmp/keystore.bin".into(), seed, 1, default_descriptions());
 
         assert_eq!(config.default_seed().expect("decode default"), seed);
         assert_eq!(config.seed_paths.len(), 1);
@@ -169,9 +294,9 @@ mod tests {
     }
 
     #[test]
-    fn default_editor_round_trips_and_legacy_configs_decode_as_none() {
+    fn default_editor_round_trips_and_absent_field_decodes_as_none() {
         let seed = [0x42u8; 16];
-        let config = Config::new("/tmp/keystore.bin".into(), seed)
+        let config = Config::new("/tmp/keystore.bin".into(), seed, 1, default_descriptions())
             .with_default_editor(Some("vim -u NONE".into()));
 
         let encoded = config.encode().expect("encode config");
@@ -181,16 +306,79 @@ mod tests {
         );
 
         let encoded_seed = base64::engine::general_purpose::STANDARD.encode(seed);
-        let legacy = format!(
-            "{{\"keystore\":\"/tmp/keystore.bin\",\"default_seed\":\"{encoded_seed}\",\"seed_paths\":[{{\"seed\":\"{encoded_seed}\"}}]}}"
+        let without_editor = format!(
+            "{{\"revision\":1,\"keystore\":\"/tmp/keystore.bin\",\"default_seed\":\"{encoded_seed}\",\"seed_paths\":[{{\"seed\":\"{encoded_seed}\"}}],\"slots\":[{{\"slot_index\":0,\"slot_type\":1,\"description\":\"Argon2id password slot\"}}]}}"
         );
-        let decoded = Config::decode(legacy.as_bytes()).expect("legacy config decodes");
+        let decoded =
+            Config::decode(without_editor.as_bytes()).expect("config without editor decodes");
         assert_eq!(decoded.default_editor, None);
     }
 
     #[test]
+    fn default_description_covers_every_registered_slot_type() {
+        assert_eq!(
+            super::default_slot_description(ARGON2_SLOT_TYPE),
+            Some("Argon2id password slot")
+        );
+        assert_eq!(
+            super::default_slot_description(0x02),
+            Some("AES-256-GCM-SIV slot")
+        );
+        assert_eq!(
+            super::default_slot_description(0x03),
+            Some("Hybrid encapsulation slot (ML-KEM-768 + XChaCha20-Poly1305)")
+        );
+        assert_eq!(super::default_slot_description(0x00), None);
+        assert_eq!(super::default_slot_description(0xff), None);
+    }
+
+    #[test]
+    fn decode_requires_revision_and_slots() {
+        let encoded_seed = base64::engine::general_purpose::STANDARD.encode([0x42u8; 16]);
+        let base = format!(
+            "{{\"keystore\":\"/tmp/keystore.bin\",\"default_seed\":\"{encoded_seed}\",\"seed_paths\":[{{\"seed\":\"{encoded_seed}\"}}]}}"
+        );
+        assert!(
+            matches!(Config::decode(base.as_bytes()), Err(Error::Io(_))),
+            "legacy config without revision and descriptions must be rejected"
+        );
+
+        let with_revision_only = format!(
+            "{{\"revision\":1,\"keystore\":\"/tmp/keystore.bin\",\"default_seed\":\"{encoded_seed}\",\"seed_paths\":[{{\"seed\":\"{encoded_seed}\"}}]}}"
+        );
+        assert!(
+            matches!(
+                Config::decode(with_revision_only.as_bytes()),
+                Err(Error::Io(_))
+            ),
+            "config without slot descriptions must be rejected"
+        );
+    }
+
+    #[test]
+    fn encode_persists_revision_and_default_slots() {
+        let encoded_seed = base64::engine::general_purpose::STANDARD.encode([0x42u8; 16]);
+        let input = format!(
+            "{{\"revision\":7,\"keystore\":\"/tmp/keystore.bin\",\"default_seed\":\"{encoded_seed}\",\"seed_paths\":[{{\"seed\":\"{encoded_seed}\"}}],\"slots\":[{{\"slot_index\":0,\"slot_type\":1,\"description\":\"Argon2id password slot\"}}]}}"
+        );
+        let config = Config::decode(input.as_bytes()).expect("config with revision decodes");
+        let encoded = config.encode().expect("encode config");
+        let value: serde_json::Value = serde_json::from_str(&encoded).expect("parse JSON");
+        assert_eq!(value["revision"], 7);
+        assert_eq!(value["slots"][0]["slot_index"], 0);
+        assert_eq!(value["slots"][0]["slot_type"], 1);
+        assert_eq!(value["slots"][0]["description"], "Argon2id password slot");
+        assert!(value.get("slot_descriptions").is_none());
+    }
+
+    #[test]
     fn decode_rejects_malformed_seeds_and_invalid_topology() {
-        let valid = Config::new("/tmp/keystore.bin".into(), [1u8; 16]);
+        let valid = Config::new(
+            "/tmp/keystore.bin".into(),
+            [1u8; 16],
+            1,
+            default_descriptions(),
+        );
 
         let mut bad_seed = valid.clone();
         bad_seed.default_seed = "not base64!!!".into();
