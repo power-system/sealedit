@@ -148,7 +148,7 @@ where
     let keystore_bytes = crate::read_file(&config.keystore)?;
     let keystore = Keystore::from_bytes(&keystore_bytes)?;
     config.validate_against_keystore(&keystore)?;
-    let root_key = unlock_root_key(&keystore, password)?;
+    let root_key = unlock_root_key(&keystore, config.default_slot, password)?;
     capabilities.memory_locker().lock(root_key.as_bytes())?;
 
     let existing = match fs::read(file) {
@@ -265,26 +265,27 @@ pub(crate) fn map_editor_error(err: EditorError) -> Error {
 
 fn unlock_root_key(
     keystore: &Keystore,
+    default_slot: u8,
     password: &SecretStr,
 ) -> Result<SecretBytes<ARGON2_KEY_LEN>> {
-    for slot in keystore.slots() {
-        let credential = password.with_password(|text| {
-            let mut buf = SecretBuf::with_capacity(text.len());
-            buf.append(text.as_bytes())
-                .expect("password fits reserved capacity");
-            buf
-        });
-        match slot.unwrap(credential) {
-            Ok(root) => {
-                let bytes: [u8; ARGON2_KEY_LEN] =
-                    root.as_slice().try_into().map_err(|_| Error::AuthFailed)?;
-                return Ok(SecretBytes::new(bytes));
-            }
-            Err(Error::AuthFailed) => continue,
-            Err(err) => return Err(err),
-        }
-    }
-    Err(Error::AuthFailed)
+    let slot = keystore
+        .slots()
+        .get(usize::from(default_slot))
+        .ok_or_else(|| {
+            Error::Io(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("default slot {default_slot} is out of range"),
+            ))
+        })?;
+    let credential = password.with_password(|text| {
+        let mut buf = SecretBuf::with_capacity(text.len());
+        buf.append(text.as_bytes())
+            .expect("password fits reserved capacity");
+        buf
+    });
+    let root = slot.unwrap(credential)?;
+    let bytes: [u8; ARGON2_KEY_LEN] = root.as_slice().try_into().map_err(|_| Error::AuthFailed)?;
+    Ok(SecretBytes::new(bytes))
 }
 
 /// Split a complete encrypted file into its parsed header, AAD/header bytes

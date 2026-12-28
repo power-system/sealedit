@@ -26,6 +26,7 @@ const DEFAULT_DIR_NAME: &str = "sealedit";
 
 /// Initial keystore revision and slot index.
 const INITIAL_REVISION: u64 = 1;
+const INITIAL_SLOT_INDEX: u8 = 0;
 
 /// Arguments for the `init` subcommand.
 #[derive(Debug, Args)]
@@ -129,7 +130,7 @@ where
         capabilities.memory_locker().lock(root_key.as_bytes())?;
 
         let aad = Argon2SlotAad {
-            header: SlotHeader::new(INITIAL_REVISION, ARGON2_SLOT_TYPE, 0, 1),
+            header: SlotHeader::new(INITIAL_REVISION, ARGON2_SLOT_TYPE, INITIAL_SLOT_INDEX, 1),
             nonce,
             salt,
             params: Argon2Params::default(),
@@ -153,6 +154,7 @@ where
             keystore_path,
             default_seed,
             keystore.header().revision(),
+            INITIAL_SLOT_INDEX,
             default_slot_descriptions(&keystore),
         )
         .with_default_editor(default_editor);
@@ -302,6 +304,7 @@ mod tests {
 
         let config = Config::load(&config_dir.join(CONFIG_FILE_NAME)).expect("load config");
         assert_eq!(config.revision, keystore.header().revision());
+        assert_eq!(config.default_slot, INITIAL_SLOT_INDEX);
         assert_eq!(config.slots.len(), 1);
         assert_eq!(config.slots[0].slot_index, 0);
         assert_eq!(config.slots[0].slot_type, ARGON2_SLOT_TYPE);

@@ -117,6 +117,7 @@ impl Fixture {
             keystore,
             config_parent_seed,
             store.header().revision(),
+            0,
             default_slot_descriptions(&store),
         )
         .with_default_editor(Some(VIM_CLEAR.to_owned()));
@@ -447,6 +448,90 @@ fn config_seed_tree_rejects_unknown_parent_seed() {
         "unexpected error: {err:?}"
     );
     assert_eq!(fixture.bytes(), before);
+}
+
+#[test]
+fn edit_unlocks_only_the_configured_default_slot() {
+    let fixture = Fixture::new(ORIGINAL, 1);
+    let before = fixture.bytes();
+
+    let slot_for = |credential: &str, salt: u8, index: u8| {
+        let aad = Argon2SlotAad {
+            header: SlotHeader::new(1, ARGON2_SLOT_TYPE, index, 2),
+            nonce: [0x50 + index; 24],
+            salt: [salt; 16],
+            params: LOW_COST,
+        };
+        RegistrySlot::Argon2(
+            Argon2Slot::new(
+                secret_buf(credential),
+                SecretBytes::new(fixture.root_key),
+                aad,
+            )
+            .expect("create slot"),
+        )
+    };
+    let store = Keystore::new(
+        KeystoreHeader::new(2, 1),
+        vec![
+            slot_for("other slot password", 0x40, 0),
+            slot_for(PASSWORD, 0x41, 1),
+        ],
+    )
+    .expect("build two-slot keystore");
+    fs::write(&fixture.config.keystore, store.to_bytes()).expect("write keystore");
+
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&fs::read(&fixture.config_path).expect("read config"))
+            .expect("parse config");
+    value["slots"] = serde_json::json!([
+        {"slot_index": 0, "slot_type": 1, "description": "Argon2id password slot"},
+        {"slot_index": 1, "slot_type": 1, "description": "Argon2id password slot"}
+    ]);
+    value["default_slot"] = serde_json::json!(0);
+    fs::write(
+        &fixture.config_path,
+        serde_json::to_vec_pretty(&value).expect("encode config"),
+    )
+    .expect("write config");
+    let config = Config::load(&fixture.config_path).expect("load config");
+
+    let err = edit_with_config(
+        &fixture.file,
+        &config,
+        &password(PASSWORD),
+        editor_spec(),
+        &PlatformCapabilities::system(),
+        |_, _| panic!("editor must not spawn when default slot rejects the password"),
+    )
+    .expect_err("password for non-default slot must fail");
+    assert!(
+        matches!(err, Error::AuthFailed),
+        "unexpected error: {err:?}"
+    );
+    assert_eq!(fixture.bytes(), before);
+
+    value["default_slot"] = serde_json::json!(1);
+    fs::write(
+        &fixture.config_path,
+        serde_json::to_vec_pretty(&value).expect("encode config"),
+    )
+    .expect("write config");
+    let config = Config::load(&fixture.config_path).expect("load config");
+
+    edit_with_config(
+        &fixture.file,
+        &config,
+        &password(PASSWORD),
+        editor_spec(),
+        &PlatformCapabilities::system(),
+        |_, carrier| overwrite_carrier(carrier, EDITED),
+    )
+    .expect("password for default slot unlocks");
+    let (plaintext, _) = fixture
+        .decrypt(&password("other slot password"), &fixture.bytes())
+        .expect("decrypt edited file");
+    assert_eq!(plaintext.as_slice(), EDITED);
 }
 
 #[test]
