@@ -8,6 +8,29 @@ a file into a memfd-backed plaintext carrier, invokes an external editor
 process on that carrier, then re-encrypts. The editor process never sees
 key material.
 
+## Installation
+
+Requirements: Rust 1.100 or newer (the repository pins 1.100.1 via
+`rust-toolchain.toml`).
+
+Install the `sealedit` CLI from crates.io (once published):
+
+```sh
+cargo install sealedit
+```
+
+Or build from source:
+
+```sh
+git clone https://github.com/power-system/sealedit
+cd sealedit
+cargo build
+```
+
+The workspace crates (`sealedit-core`, `sealedit-platform`, `sealedit-carrier`,
+`sealedit-editor`, `sealedit-cache`) are published as libraries; add them
+to a crate with `cargo add sealedit-core` (and so on).
+
 ## Usage
 
 ```sh
